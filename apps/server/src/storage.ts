@@ -6,6 +6,8 @@ export const migrations = [
   '005_spool_change_batch.sql',
   '006_restock_rule.sql',
   '007_printer_account.sql',
+  '008_task_device_model.sql',
+  '009_print_archive.sql',
 ];
 export const SCHEMA_VERSION = migrations.length;
 

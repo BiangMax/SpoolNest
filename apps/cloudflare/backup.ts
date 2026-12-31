@@ -13,6 +13,7 @@ export const backupTables = [
   'slot_assignment',
   'print_job',
   'print_job_material',
+  'print_archive',
   'job_review',
   'review_allocation',
   'inventory_transaction',
@@ -58,9 +59,12 @@ export function readBackup(
     /(?:NULL|CAST\(X'([a-fA-F0-9]*)' AS TEXT\)|X'([a-fA-F0-9]*)'|'((?:[^']|'')*)'|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?))/iy;
   for (const table of backupTables) {
     if (table === 'restock_rule' && version < 6) continue;
+    if (table === 'print_archive' && version < 9) continue;
     const name = identifier(table);
     if (seededTables.has(table)) take('DELETE FROM ' + name + ';\n');
-    const cols = columns(table);
+    let cols = columns(table);
+    if (table === 'print_job' && version < 8)
+      cols = cols.filter((column) => column !== 'external_device_model');
     const prefix = 'INSERT INTO ' + name + ' (' + cols.map(identifier).join(',') + ') VALUES (';
     while (source.startsWith(prefix, cursor)) {
       take(prefix);

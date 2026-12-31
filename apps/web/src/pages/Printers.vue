@@ -37,6 +37,7 @@ const store = useWorkspace(),
   editing = ref<PrinterType | null>(null),
   error = ref(''),
   saving = ref(false),
+  syncingDevices = ref(false),
   binding = ref<{ id: string; name: string; spoolId: string | null } | null>(null),
   spoolId = ref(''),
   slotPrinter = ref<PrinterType | null>(null),
@@ -46,6 +47,9 @@ const selectedSpool = computed(() =>
   bindingSpools.value.find((spool) => spool.id === spoolId.value),
 );
 const presence = ref<PrinterPresence>({ checkedAt: null, online: {} });
+const onlineCount = computed(
+  () => store.printers.filter((p) => presence.value.online[p.id] === true).length,
+);
 const reading = ref(false),
   failed = ref(false);
 const enabled = computed(() => !!(store.data?.sync.enabled && store.data.sync.configured));
@@ -54,6 +58,9 @@ const lookupKey = computed(() =>
     ? JSON.stringify(store.printers.filter((p) => p.serial).map((p) => [p.id, p.serial]))
     : '[]',
 );
+function slotSpool(spoolId: string | null) {
+  return spoolId ? store.spools.find((s) => s.id === spoolId) : undefined;
+}
 let request: AbortController | undefined;
 async function refresh() {
   if (document.hidden || lookupKey.value === '[]' || reading.value) return;
@@ -84,12 +91,15 @@ function resetPresence() {
 }
 watch(lookupKey, resetPresence, { immediate: true });
 async function syncDevices() {
-  if (!enabled.value) return;
+  if (!enabled.value || syncingDevices.value) return;
+  syncingDevices.value = true;
   try {
     await api('/printers/sync', { method: 'POST' });
     await store.load();
   } catch {
     // Keep any already stored devices visible when the cloud list is temporarily unavailable.
+  } finally {
+    syncingDevices.value = false;
   }
 }
 let timer: ReturnType<typeof setInterval>;
@@ -203,43 +213,79 @@ async function showHistory() {
 }
 </script>
 <template>
-  <PageHeading title="打印机管理" description="管理打印设备、供料来源和料卷绑定。">
+  <PageHeading title="打印机管理" description="查看实时状态，管理供料来源与实体料卷绑定。">
     <button class="button" @click="showHistory"><Clock3 :size="16" />绑定历史</button
     ><button class="button primary" @click="add()"><Plus :size="16" />添加打印机</button>
   </PageHeading>
-  <div class="printer-monitor" v-if="store.printers.length">
-    <Radio :size="17" /><strong>设备状态</strong>
-    <small role="status">{{
-      failed
-        ? '云端暂不可用'
-        : presence.checkedAt
-          ? '云端读取于 ' + date(presence.checkedAt, store.data?.settings.timezone)
-          : enabled
-            ? '按设备序列号匹配云端'
-            : '拓竹云端未连接'
-    }}</small>
-    <button v-if="lookupKey !== '[]'" class="text-button" :disabled="reading" @click="refresh">
-      <RefreshCw :size="14" />{{ reading ? '读取中' : '刷新状态' }}
-    </button>
+  <div v-if="store.printers.length" class="printer-overview panel">
+    <div class="printer-overview-lead">
+      <span class="printer-overview-icon"><Radio :size="18" /></span>
+      <div>
+        <strong>设备状态</strong>
+        <small role="status">{{
+          failed
+            ? '云端暂不可用'
+            : presence.checkedAt
+              ? '云端读取于 ' + date(presence.checkedAt, store.data?.settings.timezone)
+              : enabled
+                ? '按设备序列号匹配云端'
+                : '拓竹云端未连接'
+        }}</small>
+      </div>
+    </div>
+    <div class="printer-overview-stats">
+      <span class="printer-stat"
+        ><i class="status-dot green" />在线 <strong>{{ onlineCount }}</strong></span
+      ><span class="printer-stat"
+        ><i class="status-dot gray" />共 <strong>{{ store.printers.length }}</strong> 台</span
+      >
+    </div>
+    <div class="printer-overview-actions">
+      <button class="button small" :disabled="syncingDevices || !enabled" @click="syncDevices">
+        <RefreshCw :size="14" :class="{ spinning: syncingDevices }" />{{
+          syncingDevices ? '同步中…' : '同步设备'
+        }}
+      </button>
+      <button v-if="lookupKey !== '[]'" class="button small" :disabled="reading" @click="refresh">
+        <RefreshCw :size="14" :class="{ spinning: reading }" />{{
+          reading ? '读取中…' : '刷新状态'
+        }}
+      </button>
+    </div>
   </div>
   <div v-if="store.printers.length" class="printer-grid">
-    <section v-for="p in store.printers" :key="p.id" class="panel printer-card">
-      <header>
-        <div class="grow">
-          <span class="device-model">{{ p.model }}</span>
+    <section
+      v-for="p in store.printers"
+      :key="p.id"
+      class="panel printer-card"
+      :class="{ 'is-online': presence.online[p.id] === true }"
+    >
+      <header class="printer-card-head">
+        <div class="printer-identity">
+          <div class="printer-title-row">
+            <span class="device-model">{{ p.model }}</span>
+            <span class="presence-badge" :class="{ online: presence.online[p.id] === true }"
+              ><i />{{ status(p) }}</span
+            >
+          </div>
           <h2>{{ p.name }}</h2>
-          <span class="presence-badge" :class="{ online: presence.online[p.id] === true }"
-            ><i />{{ status(p) }}</span
-          >
+          <div class="printer-identifiers">
+            <span class="printer-id-chip">
+              <Link2 :size="12" />{{ p.serial || '未填写序列号' }}
+            </span>
+            <span v-if="p.connection === 'cloud'" class="printer-id-chip subtle">云端绑定</span>
+          </div>
         </div>
-        <img
-          v-if="printerModelImage(p.model)"
-          class="printer-product-photo"
-          :src="printerModelImage(p.model) || undefined"
-          alt=""
-        />
-        <button class="icon-button" aria-label="编辑打印机" @click="add(p)">
-          <Settings2 :size="18" />
+        <div class="printer-visual" aria-hidden="true">
+          <img
+            v-if="printerModelImage(p.model)"
+            class="printer-product-photo"
+            :src="printerModelImage(p.model) || undefined"
+            alt=""
+          />
+        </div>
+        <button class="icon-button printer-edit-button" aria-label="编辑打印机" @click="add(p)">
+          <Settings2 :size="17" />
         </button>
       </header>
       <PrinterTelemetryPanel
@@ -251,65 +297,91 @@ async function showHistory() {
         :timezone="store.data?.settings.timezone"
       />
       <div class="printer-meta">
-        <span
-          >任务同步
-          <strong>{{
-            p.lastSyncAt ? date(p.lastSyncAt, store.data?.settings.timezone) : '尚无记录'
-          }}</strong></span
-        ><span v-if="p.model !== 'A1 mini'"
-          >供料来源绑定
-          <strong
-            >{{ p.slots.filter((s) => s.spoolId).length }} / {{ p.slots.length }} 个来源</strong
-          ></span
-        >
-      </div>
-      <div v-if="p.model !== 'A1 mini' && p.extruders.length" class="extruder-list">
-        <span v-for="e in p.extruders" :key="e.id"><i class="extruder-icon" />{{ e.name }}</span>
-      </div>
-      <div v-if="visibleSlots(p).length" class="slots">
-        <button
-          v-for="(s, i) in visibleSlots(p)"
-          :key="s.id"
-          class="slot-row"
-          @click="
-            binding = s;
-            spoolId = s.spoolId || '';
-            error = '';
-          "
-        >
-          <span class="slot-number">{{ s.kind === 'external' ? 'E' : i + 1 }}</span>
-          <div class="grow">
-            <strong>{{ s.name }}</strong>
-            <small v-if="p.model !== 'A1 mini'">{{
-              p.extruders.find((e) => e.id === s.extruderId)?.name || '未指定喷嘴'
-            }}</small>
+        <div class="printer-meta-card">
+          <span class="meta-icon"><Clock3 :size="15" /></span>
+          <div>
+            <small>任务同步</small>
+            <strong>{{
+              p.lastSyncAt ? date(p.lastSyncAt, store.data?.settings.timezone) : '尚无记录'
+            }}</strong>
           </div>
-          <template v-if="s.spoolId"
-            ><span
-              class="color-dot"
-              :style="{
-                background: store.spools.find((x) => x.id === s.spoolId)?.product.colorHex,
-              }"
-            />
-            <div class="slot-spool">
-              <strong
-                >{{ store.spools.find((x) => x.id === s.spoolId)?.product.brand }}
-                {{ store.spools.find((x) => x.id === s.spoolId)?.product.material }}</strong
-              ><small>#{{ shortId(s.spoolId) }}</small>
-            </div></template
-          ><span v-else class="muted">绑定料卷</span><Link2 :size="15" class="muted" />
-        </button>
-      </div>
-      <div v-if="p.model !== 'A1 mini' && !p.slots.length" class="printer-empty">
-        <Link2 :size="19" />
-        <div>
-          <strong>尚未添加供料来源</strong>
-          <p>添加 AMS 或外置料架，并指定对应喷嘴。</p>
+        </div>
+        <div v-if="p.model !== 'A1 mini'" class="printer-meta-card">
+          <span class="meta-icon"><Link2 :size="15" /></span>
+          <div>
+            <small>供料绑定</small>
+            <strong
+              >{{ visibleSlots(p).filter((s) => s.spoolId).length }} /
+              {{ visibleSlots(p).length }} 个来源</strong
+            >
+          </div>
         </div>
       </div>
-      <button class="printer-add-slot" @click="openAddSlot(p)">
-        <Plus :size="15" />添加手动供料来源
-      </button>
+      <div v-if="p.model !== 'A1 mini' && p.extruders.length" class="printer-extruders">
+        <div class="printer-section-label">喷嘴</div>
+        <div class="extruder-list">
+          <span v-for="e in p.extruders" :key="e.id"><i class="extruder-icon" />{{ e.name }}</span>
+        </div>
+      </div>
+      <div class="printer-supplies">
+        <div class="printer-supplies-head">
+          <div class="printer-section-label">供料来源与料卷绑定</div>
+          <small v-if="visibleSlots(p).length"
+            >{{ visibleSlots(p).filter((s) => s.spoolId).length }} /
+            {{ visibleSlots(p).length }} 已绑定</small
+          >
+        </div>
+        <div v-if="visibleSlots(p).length" class="slots">
+          <button
+            v-for="(s, i) in visibleSlots(p)"
+            :key="s.id"
+            class="slot-row"
+            :class="{ 'is-bound': !!s.spoolId }"
+            @click="
+              binding = s;
+              spoolId = s.spoolId || '';
+              error = '';
+            "
+          >
+            <span class="slot-number">{{ s.kind === 'external' ? 'E' : i + 1 }}</span>
+            <div class="grow slot-title">
+              <strong>{{ s.name }}</strong>
+              <small v-if="p.model !== 'A1 mini'">{{
+                p.extruders.find((e) => e.id === s.extruderId)?.name || '未指定喷嘴'
+              }}</small>
+            </div>
+            <template v-if="slotSpool(s.spoolId)">
+              <span
+                class="slot-color"
+                :style="{ backgroundColor: slotSpool(s.spoolId)?.product.colorHex }"
+              />
+              <div class="slot-spool">
+                <strong
+                  >{{ slotSpool(s.spoolId)?.product.brand }}
+                  {{ slotSpool(s.spoolId)?.product.material }}</strong
+                ><small
+                  >#{{ shortId(s.spoolId || '') }} ·
+                  {{ grams(slotSpool(s.spoolId)?.remainingMg || 0) }}g</small
+                >
+              </div>
+            </template>
+            <template v-else>
+              <span class="slot-unbound">点击绑定料卷</span>
+            </template>
+            <Link2 :size="15" class="slot-link-icon" />
+          </button>
+        </div>
+        <div v-else class="printer-empty">
+          <span class="printer-empty-icon"><Link2 :size="18" /></span>
+          <div>
+            <strong>尚未添加供料来源</strong>
+            <p>添加 AMS 或外置料架，并指定对应喷嘴。</p>
+          </div>
+        </div>
+        <button class="printer-add-slot" @click="openAddSlot(p)">
+          <Plus :size="15" />添加手动供料来源
+        </button>
+      </div>
     </section>
   </div>
   <p v-if="store.printers.length" class="printer-footnote">

@@ -20,9 +20,47 @@ import {
   type Transaction,
   type Review,
   type SlotBinding,
+  type PrinterMatchStatus,
+  type ArchiveMaterial,
+  type PrintArchiveRecord,
+  type PrintArchiveDetail,
+  type PrintArchivePage,
 } from '../../../packages/shared/src';
+import type { CloudArchiveRecord } from '../../../packages/printer-adapters/src';
 const now = () => new Date().toISOString();
 const hash = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+function canonicalModel(value: string | null | undefined) {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!text) return '';
+  return text.replace(/[\s_-]+/g, '').replace(/^bambulab/, '');
+}
+function safeJsonParse(value: string, fallback: unknown) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+function archiveFromRow(row: any): PrintArchiveRecord {
+  const materials = safeJsonParse(row.materials_json, []);
+  return {
+    id: row.id,
+    source: row.source,
+    externalId: row.external_id ?? null,
+    externalDeviceId: row.external_device_id ?? '',
+    deviceModel: row.device_model ?? null,
+    deviceName: row.device_name ?? null,
+    taskName: row.task_name ?? '',
+    printStatus: row.print_status ?? 'unknown',
+    startedAt: row.started_at ?? null,
+    finishedAt: row.finished_at ?? null,
+    durationSeconds: row.duration_seconds ?? null,
+    totalMg: row.total_mg ?? null,
+    materials: Array.isArray(materials) ? (materials as ArchiveMaterial[]) : [],
+    thumbnail: row.thumbnail ?? null,
+    fetchedAt: row.fetched_at,
+  };
+}
 const camel = (row: any): any =>
   Object.fromEntries(
     Object.entries(row).map(([k, v]) => [k.replace(/_([a-z])/g, (_, x) => x.toUpperCase()), v]),
@@ -511,12 +549,44 @@ export class Store {
     });
   }
   jobs(): Job[] {
+    const printers = this.db.all<{ id: string; model: string; serial: string | null }>(
+      'SELECT id,model,serial FROM printer',
+    );
+    const printerIds = new Set(printers.map((printer) => printer.id));
+    const modelCounts = new Map<string, number>();
+    const serialCounts = new Map<string, number>();
+    for (const printer of printers) {
+      const modelKey = canonicalModel(printer.model);
+      if (modelKey) modelCounts.set(modelKey, (modelCounts.get(modelKey) || 0) + 1);
+      const serial = (printer.serial || '').trim();
+      if (serial) serialCounts.set(serial, (serialCounts.get(serial) || 0) + 1);
+    }
+    const matchStatus = (row: any): PrinterMatchStatus => {
+      if (row.printer_id && printerIds.has(row.printer_id)) return 'matched';
+      if (row.source !== 'bambu_cloud') return 'unbound';
+      const serial = String(row.external_device_id || '').trim();
+      const modelKey = canonicalModel(row.external_device_model);
+      if (!serial && !modelKey) return 'missing_info';
+      if (serial) {
+        const count = serialCounts.get(serial) || 0;
+        if (count === 1) return 'unbound';
+        if (count > 1) return 'ambiguous';
+      }
+      if (modelKey) {
+        const count = modelCounts.get(modelKey) || 0;
+        if (count === 1) return 'unbound';
+        if (count > 1) return 'ambiguous';
+      }
+      return 'unmatched';
+    };
     return this.db
       .all<any>(
         'SELECT j.*,p.name AS printer_name FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC',
       )
       .map((row) => ({
         ...camel(row),
+        externalDeviceModel: row.external_device_model ?? null,
+        printerMatchStatus: matchStatus(row),
         incomplete: !!row.incomplete,
         slotSnapshot: JSON.parse(row.slot_snapshot),
         materials: this.db
@@ -556,14 +626,275 @@ export class Store {
       )
       .map(camel);
   }
+  resolveCloudJobPrinter(
+    externalDeviceId: string | null | undefined,
+    reportedModel?: string | null,
+  ): { id: string } | null {
+    const serial = (externalDeviceId || '').trim();
+    if (serial) {
+      const exact = this.db.all<{ id: string }>('SELECT id FROM printer WHERE serial=?', serial);
+      if (exact.length === 1) return exact[0];
+      if (exact.length > 1) return null;
+    }
+    const key = canonicalModel(reportedModel);
+    if (!key) return null;
+    const matches = this.db
+      .all<{ id: string; model: string }>('SELECT id,model FROM printer')
+      .filter((printer) => canonicalModel(printer.model) === key);
+    return matches.length === 1 ? { id: matches[0].id } : null;
+  }
+  private cloudLinkAmbiguous(externalDeviceId: string, reportedModel?: string | null) {
+    const serial = (externalDeviceId || '').trim();
+    if (serial) {
+      const exact = this.db.all<{ id: string }>('SELECT id FROM printer WHERE serial=?', serial);
+      if (exact.length > 1) return true;
+      if (exact.length === 1) return false;
+    }
+    const key = canonicalModel(reportedModel);
+    if (!key) return false;
+    const count = this.db
+      .all<{ id: string; model: string }>('SELECT id,model FROM printer')
+      .filter((printer) => canonicalModel(printer.model) === key).length;
+    return count > 1;
+  }
+  linkUnassignedCloudJobs() {
+    let changed = 0;
+    const autoLinked = this.db.all<{
+      id: string;
+      printer_id: string;
+      external_device_id: string;
+      external_device_model: string | null;
+      started_at: string | null;
+      linked_serial: string | null;
+    }>(
+      "SELECT j.id,j.printer_id,j.external_device_id,j.external_device_model,j.started_at,p.serial AS linked_serial FROM print_job j JOIN printer p ON p.id=j.printer_id WHERE j.source='bambu_cloud' AND j.review_status<>'ignored' AND NOT EXISTS (SELECT 1 FROM job_review r WHERE r.job_id=j.id)",
+    );
+    for (const job of autoLinked) {
+      const serial = (job.external_device_id || '').trim();
+      if (serial && serial === (job.linked_serial || '').trim()) continue;
+      const resolved = this.resolveCloudJobPrinter(serial, job.external_device_model);
+      if (resolved) {
+        if (resolved.id !== job.printer_id) {
+          this.db.run(
+            'UPDATE print_job SET printer_id=?,slot_snapshot=?,version=version+1 WHERE id=?',
+            resolved.id,
+            JSON.stringify(this.snapshot(resolved.id, job.started_at)),
+            job.id,
+          );
+          changed++;
+        }
+        continue;
+      }
+      if (this.cloudLinkAmbiguous(serial, job.external_device_model)) {
+        this.db.run(
+          "UPDATE print_job SET printer_id=NULL,slot_snapshot='[]',version=version+1 WHERE id=?",
+          job.id,
+        );
+        changed++;
+      }
+    }
+    const jobs = this.db.all<{
+      id: string;
+      external_device_id: string;
+      external_device_model: string | null;
+      started_at: string | null;
+    }>(
+      "SELECT j.id,j.external_device_id,j.external_device_model,j.started_at FROM print_job j WHERE j.source='bambu_cloud' AND j.printer_id IS NULL AND j.review_status<>'ignored' AND NOT EXISTS (SELECT 1 FROM job_review r WHERE r.job_id=j.id)",
+    );
+    for (const job of jobs) {
+      const printer = this.resolveCloudJobPrinter(
+        job.external_device_id,
+        job.external_device_model,
+      );
+      if (!printer) continue;
+      this.db.run(
+        'UPDATE print_job SET printer_id=?,slot_snapshot=?,version=version+1 WHERE id=? AND printer_id IS NULL',
+        printer.id,
+        JSON.stringify(this.snapshot(printer.id, job.started_at)),
+        job.id,
+      );
+      changed++;
+    }
+    return changed;
+  }
+  archiveCloudRecords(records: CloudArchiveRecord[]) {
+    let archived = 0;
+    let duplicates = 0;
+    if (!records.length) return { archived, duplicates };
+    this.db.transaction(() => {
+      for (const record of records) {
+        const exists = this.db.one<{ id: string }>(
+          'SELECT id FROM print_archive WHERE source=? AND record_key=?',
+          'bambu_cloud',
+          record.recordKey,
+        );
+        if (exists) {
+          duplicates++;
+          continue;
+        }
+        this.db.run(
+          'INSERT INTO print_archive(id,source,record_key,external_id,external_device_id,device_model,device_name,task_name,print_status,started_at,finished_at,duration_seconds,total_mg,materials_json,thumbnail,raw_json,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
+          randomUUID(),
+          'bambu_cloud',
+          record.recordKey,
+          record.externalId,
+          record.externalDeviceId,
+          record.deviceModel,
+          record.deviceName,
+          record.taskName,
+          record.printStatus,
+          record.startedAt,
+          record.finishedAt,
+          record.durationSeconds,
+          record.totalMg,
+          JSON.stringify(record.materials ?? []),
+          record.thumbnail,
+          JSON.stringify(record.raw ?? null),
+          now(),
+        );
+        archived++;
+      }
+    });
+    return { archived, duplicates };
+  }
+  backfillArchiveFromJobs() {
+    const rows = this.db.all<any>(
+      "SELECT j.*,p.name AS printer_name,p.model AS printer_model FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id WHERE j.source='bambu_cloud' AND j.external_id IS NOT NULL",
+    );
+    let added = 0;
+    this.db.transaction(() => {
+      for (const row of rows) {
+        const recordKey = `task:${row.external_id}:${row.external_device_id || ''}`;
+        const exists = this.db.one<{ id: string }>(
+          'SELECT id FROM print_archive WHERE source=? AND record_key=?',
+          'bambu_cloud',
+          recordKey,
+        );
+        if (exists) continue;
+        const materials = this.db
+          .all<any>(
+            'SELECT material,color_hex,suggested_mg,source_slot FROM print_job_material WHERE job_id=? ORDER BY rowid',
+            row.id,
+          )
+          .map((m) => ({
+            material: m.material ?? null,
+            colorHex: m.color_hex ?? null,
+            suggestedMg: m.suggested_mg ?? null,
+            sourceSlot: m.source_slot ?? null,
+          }));
+        const deviceModel = row.external_device_model ?? row.printer_model ?? null;
+        const raw = {
+          backfilledFromExistingJob: true,
+          id: row.external_id,
+          deviceId: row.external_device_id || null,
+          deviceModel,
+          deviceName: row.printer_name ?? null,
+          title: row.name,
+          status: row.print_status,
+          startTime: row.started_at,
+          endTime: row.finished_at,
+          costTime: row.duration_seconds,
+          weight: row.total_mg === null ? null : row.total_mg / 1000,
+          amsDetailMapping: materials.map((m) => ({
+            filamentType: m.material,
+            sourceColor: m.colorHex?.replace(/^#/, '') ?? null,
+            weight: m.suggestedMg === null ? null : m.suggestedMg / 1000,
+          })),
+        };
+        this.db.run(
+          'INSERT INTO print_archive(id,source,record_key,external_id,external_device_id,device_model,device_name,task_name,print_status,started_at,finished_at,duration_seconds,total_mg,materials_json,thumbnail,raw_json,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
+          randomUUID(),
+          'bambu_cloud',
+          recordKey,
+          row.external_id,
+          row.external_device_id || '',
+          deviceModel,
+          row.printer_name ?? null,
+          row.name,
+          row.print_status,
+          row.started_at,
+          row.finished_at,
+          row.duration_seconds,
+          row.total_mg,
+          JSON.stringify(materials),
+          row.thumbnail ?? null,
+          JSON.stringify(raw),
+          now(),
+        );
+        added++;
+      }
+    });
+    return added;
+  }
+  archiveRecords(
+    filters: {
+      q?: string;
+      status?: string;
+      from?: string;
+      to?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ): PrintArchivePage {
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    const q = (filters.q || '').trim();
+    if (q) {
+      const pattern = '%' + q.replace(/[\\%_]/g, (char) => '\\' + char) + '%';
+      where.push(
+        "(task_name LIKE ? ESCAPE '\\' OR coalesce(external_id,'') LIKE ? ESCAPE '\\' OR external_device_id LIKE ? ESCAPE '\\' OR coalesce(device_model,'') LIKE ? ESCAPE '\\' OR coalesce(device_name,'') LIKE ? ESCAPE '\\' OR materials_json LIKE ? ESCAPE '\\')",
+      );
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+    if (filters.status) {
+      where.push('print_status=?');
+      params.push(filters.status);
+    }
+    if (filters.from) {
+      where.push('substr(started_at,1,10)>=?');
+      params.push(filters.from);
+    }
+    if (filters.to) {
+      where.push('substr(started_at,1,10)<=?');
+      params.push(filters.to);
+    }
+    const clause = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const total = Number(
+      this.db.one<{ n: number }>('SELECT count(*) AS n FROM print_archive ' + clause, ...params)
+        ?.n ?? 0,
+    );
+    const archivedTotal = Number(
+      this.db.one<{ n: number }>('SELECT count(*) AS n FROM print_archive')?.n ?? 0,
+    );
+    const limit = Math.min(100, Math.max(1, Math.floor(filters.limit || 50)));
+    const offset = Math.max(0, Math.floor(filters.offset || 0));
+    const rows = this.db.all<any>(
+      'SELECT * FROM print_archive ' +
+        clause +
+        ' ORDER BY (started_at IS NULL),julianday(started_at) DESC,fetched_at DESC,id DESC LIMIT ? OFFSET ?',
+      ...params,
+      limit,
+      offset,
+    );
+    return { total, archivedTotal, limit, offset, items: rows.map(archiveFromRow) };
+  }
+  archiveRecord(id: string): PrintArchiveDetail {
+    const row = required(
+      this.db.one<any>('SELECT * FROM print_archive WHERE id=?', id),
+      '归档记录不存在',
+    );
+    return { ...archiveFromRow(row), raw: safeJsonParse(row.raw_json, row.raw_json) };
+  }
   addJob(
     raw: unknown,
     source = 'manual',
     externalId: string | null = null,
     externalDeviceId = '',
     thumbnail: string | null = null,
+    externalDeviceModel: string | null = null,
   ) {
     const input = jobSchema.parse(raw);
+    const deviceModel = externalDeviceModel?.trim() || null;
     return this.db.transaction(() => {
       if (input.printerId)
         required(this.db.one('SELECT id FROM printer WHERE id=?', input.printerId), '打印机不存在');
@@ -578,6 +909,12 @@ export class Store {
           const old = this.job(exists.id);
           if (thumbnail && old.thumbnail !== thumbnail)
             this.db.run('UPDATE print_job SET thumbnail=? WHERE id=?', thumbnail, old.id);
+          if (deviceModel && old.externalDeviceModel !== deviceModel)
+            this.db.run(
+              'UPDATE print_job SET external_device_model=? WHERE id=?',
+              deviceModel,
+              old.id,
+            );
           if (old.reviews.length === 0 && old.reviewStatus !== 'ignored') {
             const differs =
               old.printStatus !== input.printStatus ||
@@ -585,7 +922,7 @@ export class Store {
               JSON.stringify(old.materials.map(({ id, jobId, ...rest }) => rest)) !==
                 JSON.stringify(input.materials);
             if (!old.printerId && input.printerId) {
-              // 序列号后补：设备关联属于来源快照的一部分，未核对任务允许回填
+              // 序列号或型号后补：设备关联属于来源快照的一部分，未核对任务允许回填
               this.db.run(
                 'UPDATE print_job SET printer_id=?,slot_snapshot=?,version=version+1 WHERE id=?',
                 input.printerId,
@@ -636,13 +973,14 @@ export class Store {
         !input.materials.length ||
         input.materials.some((m) => m.suggestedMg === null);
       this.db.run(
-        'INSERT INTO print_job(id,name,printer_id,source,external_id,external_device_id,started_at,finished_at,duration_seconds,print_status,review_status,total_mg,incomplete,notes,slot_snapshot,thumbnail,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO print_job(id,name,printer_id,source,external_id,external_device_id,external_device_model,started_at,finished_at,duration_seconds,print_status,review_status,total_mg,incomplete,notes,slot_snapshot,thumbnail,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
         input.name,
         input.printerId,
         source,
         externalId,
         externalDeviceId,
+        deviceModel,
         input.startedAt,
         input.finishedAt,
         input.durationSeconds,

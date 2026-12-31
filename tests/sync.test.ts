@@ -1,4 +1,7 @@
 import { it, expect, vi, afterEach } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../apps/server/src/app';
 import { spoolInput, reviewInput } from './helpers';
 const apps: ReturnType<typeof createApp>[] = [];
@@ -514,4 +517,222 @@ it('设备在线状态按序列号匹配，缺失或上游错误不能当作离�
   await app.inject({ method: 'POST', url: '/api/integration/disconnect' });
   expect((await read()).json()).toEqual({ checkedAt: null, online: {} });
   expect(upstream).toHaveBeenCalledTimes(2);
+});
+
+it('按任务上报型号关联唯一设备，同型号不唯一或无法匹配时不误关联', async () => {
+  const report = (id: number, deviceId: string, deviceModel?: string) => ({
+    ...hit(id),
+    deviceId,
+    ...(deviceModel ? { deviceModel } : {}),
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        hits: [
+          report(1, 'unrecognized-serial', 'X2D'),
+          report(2, 'unmatched-serial-a', 'A1 mini'),
+          report(3, 'serial-of-mini-a', 'A1 mini'),
+          report(4, 'unmatched-serial-b', 'P1S'),
+          report(5, 'unmatched-serial-c'),
+        ],
+        total: 5,
+      }),
+    ),
+  );
+  const { app, store } = await setup();
+  const x2d = store.addPrinter({
+    name: 'X2D 工作台',
+    model: 'X2D',
+    serial: 'x2d-serial',
+    connection: 'cloud',
+  });
+  const miniA = store.addPrinter({
+    name: 'A1 mini A',
+    model: 'A1 mini',
+    serial: 'serial-of-mini-a',
+    connection: 'cloud',
+  });
+  store.addPrinter({
+    name: 'A1 mini B',
+    model: 'A1 mini',
+    serial: 'serial-of-mini-b',
+    connection: 'cloud',
+  });
+  const sync = await app.inject({ method: 'POST', url: '/api/sync', payload: {} });
+  expect(sync.statusCode).toBe(200);
+  const byExternal = (id: string) => store.jobs().find((j) => j.externalId === id)!;
+  expect(byExternal('1')).toMatchObject({
+    printerId: x2d.id,
+    printerName: 'X2D 工作台',
+    externalDeviceModel: 'X2D',
+    printerMatchStatus: 'matched',
+  });
+  expect(byExternal('2')).toMatchObject({
+    printerId: null,
+    printerName: null,
+    externalDeviceModel: 'A1 mini',
+    printerMatchStatus: 'ambiguous',
+  });
+  expect(byExternal('3')).toMatchObject({
+    printerId: miniA.id,
+    printerName: 'A1 mini A',
+    externalDeviceModel: 'A1 mini',
+    printerMatchStatus: 'matched',
+  });
+  expect(byExternal('4')).toMatchObject({
+    printerId: null,
+    externalDeviceModel: 'P1S',
+    printerMatchStatus: 'unmatched',
+  });
+  expect(byExternal('5')).toMatchObject({
+    printerId: null,
+    externalDeviceModel: null,
+    printerMatchStatus: 'unmatched',
+  });
+});
+
+it('启动时回填打印机记录建立前导入的历史云端任务', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'spoolnest-link-'));
+  const databasePath = join(dir, 'workspace.db');
+  try {
+    const first = createApp({ databasePath, serveStatic: false });
+    const printer = first.store.addPrinter({
+      name: 'Bambu Lab X2D',
+      model: 'X2D',
+      serial: 'legacy-serial',
+      connection: 'cloud',
+    });
+    const saved = first.store.addJob(
+      {
+        name: '历史任务',
+        printStatus: 'completed',
+        materials: [{ material: 'PLA', suggestedMg: 50000, source: 'cloud_report' }],
+      },
+      'bambu_cloud',
+      'legacy-job',
+      'legacy-serial',
+    ).job;
+    expect(saved.printerId).toBe(null);
+    await first.app.close();
+
+    const second = createApp({ databasePath, serveStatic: false });
+    const linked = second.store.job(saved.id);
+    expect(linked.printerId).toBe(printer.id);
+    expect(linked.printerName).toBe('Bambu Lab X2D');
+    await second.app.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('任务机器自动识别结果服务端持久化，重新登录或换设备后一致，并给出未关联原因', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'spoolnest-match-'));
+  const databasePath = join(dir, 'workspace.db');
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          hits: [
+            { ...hit(1), deviceId: 'serial-x2d', deviceModel: 'X2D' },
+            { ...hit(2), deviceId: 'missing-device', deviceModel: 'A1 mini' },
+            { ...hit(3), deviceId: 'missing-other', deviceModel: 'P1S' },
+          ],
+          total: 3,
+        }),
+      ),
+    );
+    const first = createApp({
+      databasePath,
+      serveStatic: false,
+      experimental: true,
+      bambuToken: 'fixture',
+    });
+    await first.app.inject({
+      method: 'POST',
+      url: '/api/integration/enable',
+      payload: { acknowledgeExperimental: true },
+    });
+    const x2d = (
+      await first.app.inject({
+        method: 'POST',
+        url: '/api/printers',
+        payload: { name: 'X2D 工坊', model: 'X2D', serial: 'serial-x2d', connection: 'cloud' },
+      })
+    ).json();
+    const sync = await first.app.inject({ method: 'POST', url: '/api/sync', payload: {} });
+    expect(sync.statusCode).toBe(200);
+    const jobs = (await first.app.inject('/api/jobs')).json();
+    const byId = (id: string) => jobs.find((j: any) => j.externalId === id);
+    expect(byId('1')).toMatchObject({
+      printerId: x2d.id,
+      printerName: 'X2D 工坊',
+      externalDeviceId: 'serial-x2d',
+      externalDeviceModel: 'X2D',
+      printerMatchStatus: 'matched',
+    });
+    expect(byId('2')).toMatchObject({
+      printerId: null,
+      printerName: null,
+      externalDeviceModel: 'A1 mini',
+      printerMatchStatus: 'unmatched',
+    });
+    expect(byId('3')).toMatchObject({
+      printerId: null,
+      externalDeviceModel: 'P1S',
+      printerMatchStatus: 'unmatched',
+    });
+    const overview = (await first.app.inject('/api/overview')).json();
+    expect(overview.jobs.find((j: any) => j.externalId === '1')).toMatchObject({
+      printerName: 'X2D 工坊',
+      printerMatchStatus: 'matched',
+    });
+    await first.app.close();
+
+    // New service process / another device logs into the same account: no browser cache involved.
+    const second = createApp({ databasePath, serveStatic: false });
+    const relogged = (await second.app.inject('/api/jobs')).json();
+    expect(relogged.find((j: any) => j.externalId === '1')).toMatchObject({
+      printerId: x2d.id,
+      printerName: 'X2D 工坊',
+      printerMatchStatus: 'matched',
+    });
+    expect(relogged.find((j: any) => j.externalId === '2')).toMatchObject({
+      printerId: null,
+      printerMatchStatus: 'unmatched',
+    });
+    const addMini = (name: string, serial: string) =>
+      second.app.inject({
+        method: 'POST',
+        url: '/api/printers',
+        payload: { name, model: 'A1 mini', serial, connection: 'cloud' },
+      });
+    await addMini('A1 mini A', 'mini-serial-a');
+    await addMini('A1 mini B', 'mini-serial-b');
+    const ambiguous = (await second.app.inject('/api/jobs'))
+      .json()
+      .find((j: any) => j.externalId === '2');
+    expect(ambiguous).toMatchObject({
+      printerId: null,
+      printerName: null,
+      printerMatchStatus: 'ambiguous',
+    });
+    const manual = second.store.addJob({
+      name: '手动任务',
+      printStatus: 'unknown',
+      materials: [],
+    }).job;
+    expect(second.store.job(manual.id).printerMatchStatus).toBe('unbound');
+    const noInfo = second.store.addJob(
+      { name: '无机器信息', printStatus: 'unknown', materials: [] },
+      'bambu_cloud',
+      'cloud-missing',
+      '',
+    ).job;
+    expect(second.store.job(noInfo.id).printerMatchStatus).toBe('missing_info');
+    await second.app.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

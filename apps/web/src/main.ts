@@ -7,6 +7,7 @@ import Inventory from './pages/Inventory.vue';
 import Jobs from './pages/Jobs.vue';
 import Printers from './pages/Printers.vue';
 import Analytics from './pages/Analytics.vue';
+import Archive from './pages/Archive.vue';
 import Restock from './pages/Restock.vue';
 import Settings from './pages/Settings.vue';
 import './style.css';
@@ -19,6 +20,7 @@ const router = createRouter({
     { path: '/jobs', component: Jobs, meta: { title: '打印任务' } },
     { path: '/printers', component: Printers, meta: { title: '打印机管理' } },
     { path: '/analytics', component: Analytics, meta: { title: '数据统计' } },
+    { path: '/archive', component: Archive, meta: { title: '历史归档' } },
     { path: '/settings', component: Settings, meta: { title: '系统设置' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

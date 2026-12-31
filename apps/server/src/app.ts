@@ -22,7 +22,7 @@ import {
   normalizeChinaPhone,
   sendBambuSmsCode,
 } from '../../../packages/printer-adapters/src';
-import type { BackupCounts } from '../../../packages/shared/src';
+import type { BackupCounts, PrinterTelemetry } from '../../../packages/shared/src';
 type CloudRecovery = {
   verify(source: string): Promise<{ counts: BackupCounts; capturedAt: string | null }>;
   counts(): BackupCounts;
@@ -78,6 +78,16 @@ function readCloudConfig(db: WorkspaceStorage): StoredCloudConfig {
 function loginFresh(login: StoredCloudLogin | null) {
   return !!login && (!login.expiresAt || Date.parse(login.expiresAt) > Date.now());
 }
+function retryableCloudRead(error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  if (!message) return true;
+  if (message.includes('认证') || message.includes('未配置') || message.includes('响应过大'))
+    return false;
+  const status = /HTTP (\d{3})/.exec(message)?.[1];
+  if (status) return Number(status) >= 500 || status === '429';
+  return true;
+}
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const hashSession = (value: string) => createHash('sha256').update(value).digest('hex');
 function cookieSession(header: string | undefined) {
   if (!header) return null;
@@ -150,10 +160,64 @@ export function createStorageApp<T extends WorkspaceStorage>(
     string,
     { until: number; result: ReturnType<typeof adapter.telemetry> }
   >();
+  const lastTelemetry = new Map<string, PrinterTelemetry>();
+  const telemetryKey = (serial: string, model: string) => `${serial}|${model}`;
+  const isTelemetry = (value: unknown): value is PrinterTelemetry => {
+    if (!value || typeof value !== 'object') return false;
+    const probe = value as Partial<PrinterTelemetry>;
+    return (
+      typeof probe.reportedAt === 'string' &&
+      typeof probe.state === 'string' &&
+      Array.isArray(probe.temperatures)
+    );
+  };
+  function rememberTelemetry(serial: string, model: string, value: PrinterTelemetry) {
+    const key = telemetryKey(serial, model);
+    lastTelemetry.set(key, value);
+    try {
+      db.run(
+        'INSERT INTO settings(id,value) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',
+        'telemetry:' + key,
+        JSON.stringify(value),
+      );
+    } catch {
+      // Keeping the snapshot in memory still covers the current service process.
+    }
+  }
+  function storedTelemetry(serial: string, model: string): PrinterTelemetry | null {
+    const key = telemetryKey(serial, model);
+    const cached = lastTelemetry.get(key);
+    if (cached) return cached;
+    try {
+      const row = db.one<{ value: string }>(
+        'SELECT value FROM settings WHERE id=?',
+        'telemetry:' + key,
+      );
+      if (!row) return null;
+      const parsed = JSON.parse(row.value);
+      if (!isTelemetry(parsed)) return null;
+      lastTelemetry.set(key, parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
   let syncing = false;
   db.run(
     "UPDATE sync_state SET status='failed',error='上次同步被中断，可继续历史批次或重新刷新' WHERE status='syncing'",
   );
+  try {
+    // Repair jobs imported before their printer record existed (exact serial match only).
+    store.linkUnassignedCloudJobs();
+  } catch {
+    // A repair failure must not prevent the workspace from starting.
+  }
+  try {
+    // Existing cloud jobs have no raw payload yet; keep them in long-term archive too.
+    store.backfillArchiveFromJobs();
+  } catch {
+    // Archive backfill must not prevent the workspace from starting.
+  }
   const syncState = () => {
     const fresh = loginFresh(loginSession);
     const account = fresh
@@ -187,7 +251,9 @@ export function createStorageApp<T extends WorkspaceStorage>(
   async function syncPrintersFromCloud() {
     if (!adapter.configured) return { added: 0, updated: 0, total: 0, serials: [], warnings: [] };
     const { devices, warnings } = await adapter.devices();
-    return { ...store.syncCloudPrinters(ownerPhone || '', devices), warnings };
+    const result = store.syncCloudPrinters(ownerPhone || '', devices);
+    store.linkUnassignedCloudJobs();
+    return { ...result, warnings };
   }
   app.addHook('onClose', async () => db.close());
   app.addHook('onRequest', async (req, reply) => {
@@ -297,6 +363,30 @@ export function createStorageApp<T extends WorkspaceStorage>(
     store.decideCloudSpool(req.params.id, req.body),
   );
   app.get('/api/jobs', async () => store.jobs());
+  app.get('/api/archive', async (req) => {
+    const query = z
+      .object({
+        q: z.string().max(200).optional(),
+        status: z.string().max(32).optional(),
+        from: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .catch(undefined),
+        to: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .catch(undefined),
+        limit: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
+        offset: z.coerce.number().int().min(0).optional().catch(undefined),
+      })
+      .parse(req.query ?? {});
+    return store.archiveRecords(query);
+  });
+  app.get<{ Params: { id: string } }>('/api/archive/:id', async (req) =>
+    store.archiveRecord(req.params.id),
+  );
   app.get<{ Params: { id: string } }>('/api/jobs/:id/thumbnail', async (req) => {
     const job = db.one<{ external_id: string; external_device_id: string }>(
       "SELECT external_id,external_device_id FROM print_job WHERE id=? AND source='bambu_cloud'",
@@ -419,15 +509,32 @@ export function createStorageApp<T extends WorkspaceStorage>(
     try {
       const data = await entry.result;
       if (!adapter.configured) throw new Error();
+      rememberTelemetry(printer.serial, printer.model, data);
       return data;
     } catch {
       throw new DomainError('暂时无法读取设备遥测', 503);
     }
   });
-  app.post('/api/printers', async (req) => store.addPrinter(req.body, ownerPhone || ''));
-  app.put<{ Params: { id: string } }>('/api/printers/:id', async (req) =>
-    store.editPrinter(req.params.id, req.body),
-  );
+  app.get<{ Params: { id: string } }>('/api/printers/:id/telemetry/last', async (req) => {
+    const state = syncState();
+    if (!state.enabled || !state.configured) throw new DomainError('拓竹云端未连接', 409);
+    const printer = db.one<{ serial: string | null; model: string }>(
+      'SELECT serial,model FROM printer WHERE id=?',
+      req.params.id,
+    );
+    if (!printer?.serial) throw new DomainError('设备未关联云端', 404);
+    return { telemetry: storedTelemetry(printer.serial, printer.model) };
+  });
+  app.post('/api/printers', async (req) => {
+    const printer = store.addPrinter(req.body, ownerPhone || '');
+    store.linkUnassignedCloudJobs();
+    return printer;
+  });
+  app.put<{ Params: { id: string } }>('/api/printers/:id', async (req) => {
+    const printer = store.editPrinter(req.params.id, req.body);
+    store.linkUnassignedCloudJobs();
+    return printer;
+  });
   app.post<{ Params: { id: string } }>('/api/printers/:id/slots', async (req) =>
     store.addSlot(req.params.id, req.body),
   );
@@ -565,8 +672,23 @@ export function createStorageApp<T extends WorkspaceStorage>(
     syncing = true;
     let offset = input.resume ? Number(state.cursor || 0) : 0;
     let created = 0,
-      duplicates = 0;
+      duplicates = 0,
+      archived = 0,
+      archiveDuplicates = 0;
     const warnings: string[] = [];
+    async function historyPage(pageOffset: number) {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await adapter.history(pageOffset);
+        } catch (error) {
+          lastError = error;
+          if (!retryableCloudRead(error) || attempt === 2) throw error;
+          await wait(150 * (attempt + 1));
+        }
+      }
+      throw lastError;
+    }
     db.run(
       "UPDATE sync_state SET status='syncing',last_attempt_at=?,error=NULL WHERE id='bambu_cloud'",
       new Date().toISOString(),
@@ -574,17 +696,23 @@ export function createStorageApp<T extends WorkspaceStorage>(
     try {
       const seenPages = new Set<string>();
       for (let page = 0; page < 5; page++) {
-        const result = await adapter.history(offset);
+        const result = await historyPage(offset);
         const fingerprint = result.jobs
           .map((j) => `${j.externalDeviceId}:${j.externalId}`)
           .join('|');
         if (fingerprint && seenPages.has(fingerprint)) throw new Error('云端返回重复分页，已停止');
         seenPages.add(fingerprint);
         warnings.push(...result.warnings);
+        // Archive every fetched record first so cloud-side expiry can never lose history.
+        if (result.records?.length) {
+          const archivedPage = store.archiveCloudRecords(result.records);
+          archived += archivedPage.archived;
+          archiveDuplicates += archivedPage.duplicates;
+        }
         for (const job of result.jobs) {
-          const printer = db.one<any>(
-            'SELECT id FROM printer WHERE serial=?',
+          const printer = store.resolveCloudJobPrinter(
             job.externalDeviceId,
+            job.externalDeviceModel ?? null,
           );
           const saved = store.addJob(
             { ...job, printerId: printer?.id ?? null },
@@ -592,6 +720,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
             job.externalId,
             job.externalDeviceId,
             job.thumbnail,
+            job.externalDeviceModel ?? null,
           );
           saved.created ? created++ : duplicates++;
           if (printer)
@@ -616,7 +745,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
         new Date().toISOString(),
         warnings.length ? warnings.join('；') : null,
       );
-      return { created, duplicates, warnings, state: syncState() };
+      return { created, duplicates, archived, archiveDuplicates, warnings, state: syncState() };
     } catch (e) {
       const message = (e as Error).message;
       const safe = message.includes('认证')
@@ -626,7 +755,11 @@ export function createStorageApp<T extends WorkspaceStorage>(
           : '云端请求失败或响应格式不兼容，请检查网络与授权';
       db.run(
         "UPDATE sync_state SET status=?,error=? WHERE id='bambu_cloud'",
-        message.includes('认证') ? 'auth_expired' : created ? 'partial' : 'failed',
+        message.includes('认证')
+          ? 'auth_expired'
+          : created || archived || store.syncState().cursor
+            ? 'partial'
+            : 'failed',
         safe,
       );
       throw new DomainError(safe, 502);

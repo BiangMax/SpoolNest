@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../apps/server/src/app';
 import { BambuCloudAdapter } from '../packages/printer-adapters/src';
 import { parseTelemetry } from '../packages/printer-adapters/src/telemetry';
@@ -146,5 +149,79 @@ it('gates reads on cloud integration and shares snapshots for simultaneous calle
     expect((await lookup()).statusCode).toBe(409);
   } finally {
     await app.close();
+  }
+});
+
+it('keeps the last successful snapshot for offline devices across restarts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'spoolnest-telemetry-'));
+  const databasePath = join(dir, 'workspace.db');
+  const report = parseTelemetry(
+    {
+      ...snapshot,
+      gcode_state: 'IDLE',
+      ams: {
+        tray_exist_bits: '3',
+        ams: [
+          {
+            id: '0',
+            info: '11002123',
+            temp: '18.4',
+            humidity_raw: '26',
+            tray: [
+              { id: '0', tray_type: 'PLA', tray_color: 'E6E6E6FF' },
+              { id: '1', tray_type: 'PETG', tray_color: '9A3CF7FF' },
+            ],
+          },
+        ],
+      },
+    },
+    'X2D',
+  )!;
+  const ack = { acknowledgeExperimental: true };
+  try {
+    const first = createApp({ databasePath, experimental: true, bambuToken: 'fixture' });
+    const read = vi.spyOn(BambuCloudAdapter.prototype, 'telemetry').mockResolvedValue(report);
+    const printer = first.store.addPrinter({ model: 'X2D', serial: 'fixture', name: 'test' });
+    await first.app.inject({ method: 'POST', url: '/api/integration/enable', payload: ack });
+    const fresh = await first.app.inject('/api/printers/' + printer.id + '/telemetry');
+    expect(fresh.statusCode).toBe(200);
+    expect(fresh.json()).toEqual(report);
+    const before = await first.app.inject('/api/printers/' + printer.id + '/telemetry/last');
+    expect(before.statusCode).toBe(200);
+    expect(before.json().telemetry).toEqual(report);
+    await first.app.close();
+    read.mockRestore();
+
+    vi.spyOn(BambuCloudAdapter.prototype, 'telemetry').mockRejectedValue(new Error('offline'));
+    const second = createApp({ databasePath, experimental: true, bambuToken: 'fixture' });
+    const stored = second.store.printers()[0];
+    expect((await second.app.inject('/api/printers/' + stored.id + '/telemetry')).statusCode).toBe(
+      503,
+    );
+    const last = await second.app.inject('/api/printers/' + stored.id + '/telemetry/last');
+    expect(last.statusCode).toBe(200);
+    expect(last.json().telemetry).toMatchObject({
+      state: 'IDLE',
+      ams2Pro: [
+        {
+          temperature: 18.4,
+          humidityPercent: 26,
+          dryingStatus: 2,
+          slots: [
+            { number: 1, occupied: true, material: 'PLA', colorHex: '#E6E6E6' },
+            { number: 2, occupied: true, material: 'PETG', colorHex: '#9A3CF7' },
+            { number: 3, occupied: false, material: null, colorHex: null },
+            { number: 4, occupied: false, material: null, colorHex: null },
+          ],
+        },
+      ],
+      temperatures: expect.arrayContaining([
+        expect.objectContaining({ name: '左喷嘴' }),
+        expect.objectContaining({ name: '热床' }),
+      ]),
+    });
+    await second.app.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

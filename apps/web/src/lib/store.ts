@@ -54,12 +54,15 @@ export const useWorkspace = defineStore('workspace', () => {
   async function sync(resume = false) {
     busy.value = true;
     try {
-      const result = await api<{ created: number; duplicates: number }>(
-        '/sync',
-        json('POST', { resume }),
-      );
+      const result = await api<{
+        created: number;
+        duplicates: number;
+        archived?: number;
+        archiveDuplicates?: number;
+      }>('/sync', json('POST', { resume }));
       await load();
-      toast(`同步完成 · 新增 ${result.created} 条，已存在 ${result.duplicates} 条`);
+      const archive = result.archived !== undefined ? `，归档新增 ${result.archived} 条` : '';
+      toast(`同步完成 · 新增 ${result.created} 条，已存在 ${result.duplicates} 条${archive}`);
     } catch (e) {
       await load();
       toast((e as Error).message);

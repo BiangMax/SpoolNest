@@ -69,6 +69,16 @@ const materials = computed(() =>
     (value): value is string => Boolean(value),
   ),
 );
+function printerHint(job: Job) {
+  if (job.printerMatchStatus === 'matched') return '';
+  const model = job.externalDeviceModel;
+  if (job.printerMatchStatus === 'missing_info') return '任务未提供机器信息，无法自动关联';
+  if (job.printerMatchStatus === 'ambiguous')
+    return model ? `型号 ${model} 对应多台设备，未自动关联` : '同型号设备不唯一，未自动关联';
+  if (job.printerMatchStatus === 'unmatched')
+    return model ? `识别到型号 ${model}，未找到匹配设备` : '未找到匹配设备';
+  return '尚未绑定设备';
+}
 watch(
   [() => store.printers, materials],
   ([printers, materials]) => {
@@ -91,7 +101,9 @@ const filtered = computed(() =>
         (j.startedAt && dayKey(j.startedAt, store.data?.settings.timezone) >= from.value)) &&
       (!to.value ||
         (j.startedAt && dayKey(j.startedAt, store.data?.settings.timezone) <= to.value)) &&
-      `${j.name} ${j.printerName || ''}`.toLowerCase().includes(search.value.toLowerCase()),
+      `${j.name} ${j.printerName || ''} ${j.externalDeviceModel || ''}`
+        .toLowerCase()
+        .includes(search.value.toLowerCase()),
   ),
 );
 const pending = computed(
@@ -300,7 +312,12 @@ function detail(j: Job) {
               </button>
             </td>
             <td data-label="打印机 / 时间">
-              <strong>{{ j.printerName || '未关联设备' }}</strong><small
+              <strong>{{ j.printerName || '未关联设备' }}</strong>
+              <small
+                v-if="j.printerMatchStatus !== 'matched'"
+                class="job-match-hint"
+                :class="j.printerMatchStatus"
+                >{{ printerHint(j) }}</small><small
                 >{{ date(j.startedAt, store.data?.settings.timezone)
                 }}<template v-if="j.durationSeconds !== null">
                   · {{ Math.round(j.durationSeconds / 60) }} 分钟</template
@@ -462,7 +479,11 @@ function detail(j: Job) {
     ><template v-if="details"
       ><h2>{{ details.name }}</h2>
       <p class="muted">
-        {{ details.printerName || '设备未关联' }} · {{ sourceLabels[details.source] }}
+        {{ details.printerName || '设备未关联'
+        }}<template v-if="details.printerMatchStatus !== 'matched'">
+          · {{ printerHint(details) }}</template
+        >
+        · {{ sourceLabels[details.source] }}
       </p>
       <p>{{ details.notes }}</p>
       <div v-for="m in details.materials" :key="m.id" class="detail-material">

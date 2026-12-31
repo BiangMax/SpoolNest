@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { readTelemetry } from './telemetry';
 import { jobSchema, mg } from '../../shared/src';
-import type { ImportedJob, PrinterAdapter } from './index';
+import type { CloudArchiveRecord, ImportedJob, PrinterAdapter } from './index';
 const scalar = z.union([z.string().min(1), z.number().int().safe()]);
 const detail = z
   .object({
@@ -17,6 +18,8 @@ const task = z
   .object({
     id: scalar,
     deviceId: scalar,
+    deviceModel: z.string().max(120).nullable().optional(),
+    deviceName: z.string().max(120).nullable().optional(),
     title: z.string().optional(),
     designTitle: z.string().optional(),
     startTime: z
@@ -167,6 +170,13 @@ export function parseCloudTask(raw: unknown): ImportedJob {
     };
   });
   const totalMg = amount(t.weight);
+  const durationSeconds =
+    typeof t.costTime === 'number' &&
+    Number.isInteger(t.costTime) &&
+    t.costTime >= 0 &&
+    t.costTime <= 60 * 60 * 24 * 7
+      ? t.costTime
+      : null;
   const incomplete =
     !materials.length ||
     materials.some((m) => m.suggestedMg === null) ||
@@ -177,6 +187,7 @@ export function parseCloudTask(raw: unknown): ImportedJob {
       name: t.title || t.designTitle || `拓竹任务 ${t.id}`,
       startedAt: date(t.startTime),
       finishedAt: date(t.endTime),
+      durationSeconds,
       // 实机对照（cn 区 2026-11-18，账号实测 8 条，与 Bambu Studio 打印历史逐条核对）：
       // status 2=成功、3=已取消。5=失败来自社区源码注释，本账号数据未出现，保留候选；
       // 旧社区注释的 4=完成与本账号实测矛盾，一律归入 unknown，不猜。
@@ -195,7 +206,111 @@ export function parseCloudTask(raw: unknown): ImportedJob {
     }),
     externalId: String(t.id),
     externalDeviceId: String(t.deviceId),
+    externalDeviceModel: reportedDeviceModel(t.deviceModel, t.deviceName),
     thumbnail: t.cover && /^https:\/\//.test(t.cover) ? t.cover : null,
+  };
+}
+function reportedDeviceModel(model?: string | null, name?: string | null) {
+  const reported = model?.trim();
+  if (reported) return normalizeBambuModel(reported);
+  const fallback = name?.trim();
+  if (!fallback) return null;
+  const normalized = normalizeBambuModel(undefined, undefined, fallback);
+  return normalized === '未知设备' ? null : normalized;
+}
+function scalarText(value: unknown) {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
+  return null;
+}
+function archiveStatus(value: unknown) {
+  if (value === 2) return 'completed';
+  if (value === 3) return 'cancelled';
+  if (value === 5) return 'failed';
+  return 'unknown';
+}
+export function buildCloudArchiveRecord(
+  raw: unknown,
+  job: ImportedJob | null = null,
+): CloudArchiveRecord {
+  const probe =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const externalId = job?.externalId ?? scalarText(probe.id);
+  const externalDeviceId = job?.externalDeviceId ?? scalarText(probe.deviceId) ?? '';
+  const deviceName =
+    typeof probe.deviceName === 'string' && probe.deviceName.trim()
+      ? probe.deviceName.trim().slice(0, 120)
+      : null;
+  const deviceModel =
+    job?.externalDeviceModel ??
+    reportedDeviceModel(
+      typeof probe.deviceModel === 'string' ? probe.deviceModel : null,
+      deviceName,
+    );
+  const recordKey = externalId
+    ? `task:${externalId}:${externalDeviceId}`
+    : 'raw:' +
+      createHash('sha256')
+        .update(JSON.stringify(raw ?? null))
+        .digest('hex');
+  const materials =
+    job?.materials.map((material) => ({
+      material: material.material,
+      colorHex: material.colorHex,
+      suggestedMg: material.suggestedMg,
+      sourceSlot: material.sourceSlot,
+    })) ??
+    (Array.isArray(probe.amsDetailMapping) ? probe.amsDetailMapping : []).map((entry) => {
+      const item = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      return {
+        material:
+          typeof item.filamentType === 'string'
+            ? item.filamentType
+            : typeof item.targetFilamentType === 'string'
+              ? item.targetFilamentType
+              : null,
+        colorHex: hex(
+          typeof item.sourceColor === 'string'
+            ? item.sourceColor
+            : typeof item.targetColor === 'string'
+              ? item.targetColor
+              : undefined,
+        ),
+        suggestedMg: amount(item.weight),
+        sourceSlot: null,
+      };
+    });
+  const title =
+    typeof probe.title === 'string' && probe.title.trim()
+      ? probe.title.trim()
+      : typeof probe.designTitle === 'string' && probe.designTitle.trim()
+        ? probe.designTitle.trim()
+        : null;
+  const costTime =
+    typeof probe.costTime === 'number' &&
+    Number.isInteger(probe.costTime) &&
+    probe.costTime >= 0 &&
+    probe.costTime <= 60 * 60 * 24 * 7
+      ? probe.costTime
+      : null;
+  return {
+    recordKey,
+    externalId,
+    externalDeviceId,
+    deviceModel,
+    deviceName,
+    taskName:
+      job?.name ?? (title?.slice(0, 300) || `拓竹任务 ${externalId ?? recordKey.slice(0, 12)}`),
+    printStatus: job?.printStatus ?? archiveStatus(probe.status),
+    startedAt: job?.startedAt ?? date(probe.startTime),
+    finishedAt: job?.finishedAt ?? date(probe.endTime),
+    durationSeconds: job?.durationSeconds ?? costTime,
+    totalMg: job?.totalMg ?? amount(probe.weight),
+    materials,
+    thumbnail:
+      job?.thumbnail ??
+      (typeof probe.cover === 'string' && /^https:\/\//.test(probe.cover) ? probe.cover : null),
+    raw,
   };
 }
 export class BambuCloudAdapter implements PrinterAdapter {
@@ -284,16 +399,21 @@ export class BambuCloudAdapter implements PrinterAdapter {
       .object({ hits: z.array(z.unknown()).max(100), total: z.number().optional() })
       .parse(await this.get(`/v1/user-service/my/tasks?limit=50&offset=${offset}`));
     const jobs: ImportedJob[] = [];
+    const records: CloudArchiveRecord[] = [];
     const warnings: string[] = [];
     for (const raw of data.hits) {
+      let job: ImportedJob | null = null;
       try {
-        jobs.push(parseCloudTask(raw));
+        job = parseCloudTask(raw);
+        jobs.push(job);
       } catch {
-        warnings.push('一条云端任务缺少可靠 ID 或结构不兼容，已跳过');
+        warnings.push('一条云端任务缺少可靠 ID 或结构不兼容，已归档原始记录但未导入任务');
       }
+      records.push(buildCloudArchiveRecord(raw, job));
     }
     return {
       jobs,
+      records,
       warnings,
       nextOffset:
         data.hits.length === 50 &&

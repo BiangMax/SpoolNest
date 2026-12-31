@@ -9,6 +9,7 @@ import {
   ChartNoAxesCombined,
   Settings2,
   Box,
+  Archive,
   Warehouse,
   ChevronRight,
   ShieldCheck,
@@ -25,6 +26,7 @@ const nav = [
   { path: '/inventory', label: '耗材库存', icon: Layers3 },
   { path: '/restock', label: '补货清单', icon: ShoppingCart },
   { path: '/jobs', label: '打印任务', icon: Box },
+  { path: '/archive', label: '历史归档', icon: Archive },
   { path: '/printers', label: '打印机管理', icon: Printer },
   { path: '/analytics', label: '数据统计', icon: ChartNoAxesCombined },
 ];

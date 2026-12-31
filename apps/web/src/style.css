@@ -1494,6 +1494,9 @@ td small {
   color: var(--muted);
   margin-top: 4px;
 }
+.jobs-table td small.job-match-hint {
+  color: var(--warning);
+}
 tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -4020,36 +4023,930 @@ table,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 10px;
 }
-.ams-monitor-slots {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
-  gap: 6px;
-  list-style: none;
-  padding: 0;
-  margin: 12px 0 0;
-}
-.ams-monitor-slots li {
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.ams-monitor-slots li > span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.ams-monitor-slots .color-dot {
-  flex: none;
-}
 @media (max-width: 480px) {
   .device-telemetry {
     margin-inline: 17px;
   }
   .device-telemetry dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ===== Printer management redesign ===== */
+.printer-overview {
+  display: flex;
+  align-items: center;
+  gap: 12px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+  padding: 13px 15px;
+  border-radius: var(--radius-panel);
+  background: linear-gradient(135deg, var(--surface), var(--surface-soft));
+}
+.printer-overview-lead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.printer-overview-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.printer-overview-lead strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.printer-overview-lead small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.printer-overview-stats {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.printer-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.printer-stat strong {
+  color: var(--text);
+  font-family: var(--font-data);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.printer-overview-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.printer-overview-actions .button {
+  height: 34px;
+  padding: 7px 11px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.printer-grid {
+  gap: 24px;
+  align-items: stretch;
+}
+.printer-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  box-shadow: 0 10px 28px #00000010;
+}
+.printer-card > header.printer-card-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 0;
+  padding: 20px 54px 18px 20px;
+  background: linear-gradient(150deg, var(--surface-soft) 0%, var(--surface) 80%);
+  border-bottom: 1px solid var(--border);
+}
+.printer-identity {
+  min-width: 0;
+}
+.printer-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.printer-card .device-model {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 700 10px var(--font-data);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.printer-card h2 {
+  margin: 8px 0 10px;
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.printer-identifiers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.printer-id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 500 10px var(--font-data);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+.printer-id-chip.subtle {
+  background: transparent;
+  color: var(--secondary);
+}
+.printer-visual {
+  position: relative;
+  width: 150px;
+  height: 122px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  isolation: isolate;
+  overflow: hidden;
+}
+.printer-visual::before {
+  content: '';
+  position: absolute;
+  left: 13%;
+  right: 13%;
+  bottom: 2px;
+  height: 12px;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, #00000066 0%, transparent 72%);
+  filter: blur(2px);
+  opacity: 0.7;
+}
+.printer-visual .printer-product-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: contain;
+  filter: drop-shadow(0 9px 15px #00000024);
+}
+.printer-card header .printer-edit-button {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.printer-card header .printer-edit-button:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.presence-badge {
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.presence-badge i {
+  width: 6px;
+  height: 6px;
+  border: 0;
+  background: currentColor;
+}
+.presence-badge.online {
+  border-color: transparent;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+/* Telemetry */
+.device-telemetry {
+  margin: 0;
+  padding: 15px 20px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.telemetry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+.telemetry-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.telemetry-signal {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 4px var(--surface-soft);
+  flex: none;
+}
+.telemetry-signal.live {
+  background: var(--success);
+  box-shadow: 0 0 0 4px var(--success-bg);
+}
+.telemetry-signal.stale {
+  background: var(--warning);
+  box-shadow: 0 0 0 4px var(--warning-bg);
+}
+.telemetry-signal.loading {
+  animation: telemetry-pulse 1.2s ease-in-out infinite;
+}
+@keyframes telemetry-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.telemetry-state strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.telemetry-time {
+  color: var(--muted);
+  font: 500 11px var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+.telemetry-temps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+}
+.temp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.temp-label {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.temp-value {
+  color: var(--text);
+  font: 650 19px/1.25 var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+.temp-target {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.print-progress {
+  margin: 0 0 12px;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.print-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.print-progress-head strong {
+  color: var(--accent);
+  font: 700 20px/1.2 var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+.print-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.print-progress-meta span {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.print-progress progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+  accent-color: var(--accent);
+}
+.print-progress progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--surface);
+}
+.print-progress progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+}
+.print-progress progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--accent);
+}
+.ams-monitor {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--surface-soft), var(--surface));
+}
+.ams-monitor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+.ams-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ams-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.ams-unit {
+  color: var(--muted);
+  font: 500 11px var(--font-data);
+}
+.ams-drying {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.ams-drying.active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.device-telemetry .ams-monitor dl.ams-climate {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.climate-card {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.climate-card dt {
+  color: var(--muted);
+  font-size: 10px;
+}
+.climate-card dd {
+  margin: 3px 0 0;
+}
+.device-telemetry .climate-card dd strong {
+  display: block;
+  font: 600 15px/1.3 var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+.ams-monitor-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ams-monitor-slots li.slot-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  transition:
+    border-color var(--ease),
+    background var(--ease);
+}
+.ams-monitor-slots li.slot-tile.has-color {
+  border-color: var(--border);
+  border-color: color-mix(in srgb, var(--slot-color) 42%, var(--border));
+  background: var(--surface);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--slot-color) 18%, var(--surface)),
+    var(--surface) 86%
+  );
+}
+.ams-monitor-slots li.slot-tile.empty {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.78;
+}
+.slot-tile-swatch {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px #0000001f;
+  overflow: hidden;
+}
+.slot-tile-swatch i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-shadow: inset 0 0 0 1px #00000024;
+}
+.slot-tile-swatch i.empty {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--surface-soft) 0 4px,
+    var(--surface-hover) 4px 8px
+  );
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.slot-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.slot-tile-body small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.slot-tile-body strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.ams-monitor-slots li.slot-tile.empty .slot-tile-body strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+.temp-value.placeholder,
+.device-telemetry .climate-card dd strong.placeholder {
+  color: var(--muted);
+  font-weight: 500;
+}
+.telemetry-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+.telemetry-placeholder p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Meta, nozzles and supplies */
+.printer-card .printer-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 14px 20px 0;
+  border-bottom: 0;
+}
+.printer-meta-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+.printer-meta-card .meta-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.printer-meta-card > div {
+  min-width: 0;
+}
+.printer-meta-card small {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.printer-card .printer-meta-card strong {
+  display: block;
+  margin: 0;
+  color: var(--text);
+  font: 500 11px/1.4 var(--font-data);
+  overflow-wrap: anywhere;
+}
+.printer-extruders {
+  padding: 12px 20px 0;
+}
+.printer-section-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.printer-extruders .extruder-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 0 0;
+}
+.printer-extruders .extruder-list > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--secondary);
+  font-size: 11px;
+}
+.printer-extruders .extruder-icon {
+  width: 6px;
+  height: 9px;
+  background: var(--accent);
+  opacity: 0.85;
+}
+.printer-supplies {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 14px 20px 16px;
+}
+.printer-supplies-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.printer-supplies-head small {
+  color: var(--muted);
+  font: 500 10px var(--font-data);
+  white-space: nowrap;
+}
+.printer-card .slots {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+  padding: 0;
+}
+.printer-card .slot-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.printer-card .slot-row:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.printer-card .slot-row:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-soft);
+}
+.printer-card .slot-row.is-bound {
+  background: var(--surface-soft);
+}
+.printer-card .slot-number {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--secondary);
+  font: 600 11px var(--font-data);
+  flex: none;
+}
+.printer-card .slot-row.is-bound .slot-number {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.printer-card .slot-title {
+  min-width: 0;
+}
+.printer-card .slot-title strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.printer-card .slot-title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.printer-card .slot-color {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px #ffffff22;
+}
+.printer-card .slot-spool {
+  max-width: 150px;
+  text-align: right;
+}
+.printer-card .slot-spool strong {
+  display: block;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.printer-card .slot-spool small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font: 500 10px var(--font-data);
+}
+.slot-unbound {
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.slot-link-icon {
+  color: var(--muted);
+  flex: none;
+}
+.printer-card .printer-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--secondary);
+}
+.printer-empty-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.printer-card .printer-empty strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+}
+.printer-card .printer-empty p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.printer-card .printer-add-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: auto;
+  padding: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.printer-card .printer-add-slot:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.printer-footnote {
+  align-items: center;
+  margin-top: 18px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font-size: 11px;
+}
+@media (max-width: 760px) {
+  .printer-overview {
+    padding: 12px 13px;
+  }
+  .printer-overview-actions {
+    margin-left: 0;
+  }
+  .printer-card > header.printer-card-head {
+    gap: 10px;
+    padding: 16px 46px 14px 16px;
+  }
+  .printer-visual {
+    width: 112px;
+    height: 96px;
+  }
+  .printer-card h2 {
+    font-size: 17px;
+  }
+  .device-telemetry {
+    margin: 0;
+    padding: 14px 16px 15px;
+  }
+  .printer-card .printer-meta {
+    padding: 12px 16px 0;
+  }
+  .printer-extruders {
+    padding: 10px 16px 0;
+  }
+  .printer-supplies {
+    padding: 12px 16px 16px;
+  }
+}
+@media (max-width: 480px) {
+  .printer-visual {
+    width: 94px;
+    height: 84px;
+  }
+  .printer-identifiers {
+    gap: 4px;
+  }
+  .telemetry-temps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ams-monitor-slots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .printer-overview-actions {
+    width: 100%;
+  }
+  .printer-overview-actions .button {
+    flex: 1;
+  }
+  .printer-card .slot-spool {
+    max-width: 105px;
+  }
+}
+
+/* Long-term print archive */
+.archive-note {
+  margin: 0 0 16px;
+  padding: 11px 14px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.archive-sync-error {
+  margin: 0 0 14px;
+  align-items: center;
+}
+.archive-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.archive-panel .filter-toolbar {
+  border-bottom: 1px solid var(--border);
+}
+.archive-table td {
+  vertical-align: middle;
+}
+.archive-name strong {
+  max-width: 240px;
+}
+.archive-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 46px 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.archive-footer {
+  align-items: center;
+  gap: 12px;
+}
+.archive-pager {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.archive-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.archive-detail-meta > span {
+  min-width: 0;
+}
+.archive-raw {
+  max-height: 380px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font: 11px/1.55 var(--font-data);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+}
+@media (max-width: 760px) {
+  .archive-footer {
+    flex-wrap: wrap;
   }
 }

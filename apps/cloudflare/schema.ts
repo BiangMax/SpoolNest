@@ -6,6 +6,8 @@ import spoolChangeBatch from '../server/migrations/005_spool_change_batch.sql';
 
 import restock from '../server/migrations/006_restock_rule.sql';
 import printerAccount from '../server/migrations/007_printer_account.sql';
+import taskDeviceModel from '../server/migrations/008_task_device_model.sql';
+import printArchive from '../server/migrations/009_print_archive.sql';
 
 const migrations: Record<string, string> = {
   '001_initial.sql': initial,
@@ -15,6 +17,8 @@ const migrations: Record<string, string> = {
   '005_spool_change_batch.sql': spoolChangeBatch,
   '006_restock_rule.sql': restock,
   '007_printer_account.sql': printerAccount,
+  '008_task_device_model.sql': taskDeviceModel,
+  '009_print_archive.sql': printArchive,
 };
 
 export function readMigration(file: string): string {

@@ -128,11 +128,46 @@ export type Review = {
   notes: string;
   allocations: Allocation[];
 };
+export type ArchiveMaterial = {
+  material: string | null;
+  colorHex: string | null;
+  suggestedMg: number | null;
+  sourceSlot: string | null;
+};
+export type PrintArchiveRecord = {
+  id: string;
+  source: string;
+  externalId: string | null;
+  externalDeviceId: string;
+  deviceModel: string | null;
+  deviceName: string | null;
+  taskName: string;
+  printStatus: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationSeconds: number | null;
+  totalMg: number | null;
+  materials: ArchiveMaterial[];
+  thumbnail: string | null;
+  fetchedAt: string;
+};
+export type PrintArchiveDetail = PrintArchiveRecord & { raw: unknown };
+export type PrintArchivePage = {
+  total: number;
+  archivedTotal: number;
+  limit: number;
+  offset: number;
+  items: PrintArchiveRecord[];
+};
+
+export type PrinterMatchStatus = 'matched' | 'unbound' | 'missing_info' | 'ambiguous' | 'unmatched';
 export type Job = Omit<z.infer<typeof jobSchema>, 'materials'> & {
   id: string;
   source: string;
   externalId: string | null;
   externalDeviceId: string;
+  externalDeviceModel: string | null;
+  printerMatchStatus: PrinterMatchStatus;
   reviewStatus: string;
   version: number;
   createdAt: string;
