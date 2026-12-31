@@ -4,7 +4,7 @@ import { createStorageApp } from '../server/src/app';
 import { readMigration } from './schema';
 import { DurableDatabase } from './storage';
 
-const productionOrigin = 'https://spoolnest.pages.dev';
+const productionOrigin = 'https://spoolnest-app.pages.dev';
 const privateHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 type BackendEnvironment = {
   WORKSPACE: {

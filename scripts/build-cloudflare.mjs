@@ -7,10 +7,10 @@ const staticRouter = {
   name: 'static-fastify-router',
   setup(builder) {
     builder.onLoad(
-      { filter: /find-my-way\/lib\/(node|handler-storage)\.js$/ },
+      { filter: /find-my-way[\\/]lib[\\/](node|handler-storage)\.js$/ },
       async ({ path }) => {
         const source = await readFile(path, 'utf8');
-        const isNode = path.endsWith('/node.js');
+        const isNode = path.replaceAll('\\', '/').endsWith('/node.js');
         const start = isNode
           ? 'function compilePrefixMatch (prefix) {'
           : '  _compileCreateParamsObject (params) {';
