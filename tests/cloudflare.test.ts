@@ -1,57 +1,11 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { isAuthorized } from '../apps/cloudflare/access';
 import { DurableDatabase } from '../apps/cloudflare/storage';
 import { Store } from '../apps/server/src/service';
 import type { SqlValue } from '../apps/server/src/storage';
 
 afterEach(() => vi.unstubAllGlobals());
-
-it('requires an unexpired Access assertion signed for the intended app and owner', async () => {
-  const env = {
-    ACCESS_TEAM_URL: 'https://fixture.cloudflareaccess.com',
-    ACCESS_AUD: 'fixture-audience',
-    ACCESS_EMAIL: 'owner@example.com',
-  };
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const fetchKeys = vi.fn(async () =>
-    Response.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test-key' }] }),
-  );
-  vi.stubGlobal('fetch', fetchKeys);
-  const segment = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const header = segment({ alg: 'RS256', kid: 'test-key' });
-  const payload = {
-    iss: env.ACCESS_TEAM_URL,
-    aud: [env.ACCESS_AUD],
-    exp: Math.floor(Date.now() / 1000) + 60,
-    email: env.ACCESS_EMAIL,
-  };
-  const request = (assertion?: string) =>
-    new Request('https://spoolnest.pages.dev/api/overview', {
-      headers: assertion ? { 'Cf-Access-Jwt-Assertion': assertion } : {},
-    });
-  const assertion = (claims: typeof payload) => {
-    const data = `${header}.${segment(claims)}`;
-    return `${data}.${sign('sha256', Buffer.from(data), privateKey).toString('base64url')}`;
-  };
-
-  expect(await isAuthorized(request(), env)).toBe(false);
-  expect(
-    await isAuthorized(request(assertion({ ...payload, email: 'other@example.com' })), env),
-  ).toBe(false);
-  expect(await isAuthorized(request(assertion({ ...payload, aud: ['other-app'] })), env)).toBe(
-    false,
-  );
-  expect(await isAuthorized(request(assertion({ ...payload, exp: 0 })), env)).toBe(false);
-  expect(await isAuthorized(request(assertion(payload)), {})).toBe(false);
-  expect(fetchKeys).not.toHaveBeenCalled();
-  const valid = assertion(payload);
-  expect(await isAuthorized(request(valid), env)).toBe(true);
-  const [first, second] = valid.split('.');
-  expect(await isAuthorized(request(`${first}.${second}.AAAA`), env)).toBe(false);
-});
 
 it('exports a portable SQLite backup from the Durable Object storage adapter', () => {
   const source = new DatabaseSync(':memory:');

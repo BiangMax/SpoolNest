@@ -10,8 +10,9 @@ export async function api<T = unknown>(path: string, options: RequestInit = {}):
   const response = await fetch(`/api${path}`, { ...options, headers });
   if (!response.ok) {
     const error = await response.json().catch(() => ({ message: '网络请求失败' }));
-    const e = new Error(error.message || '请求失败') as Error & { status: number };
+    const e = new Error(error.message || '请求失败') as Error & { status: number; code?: string };
     e.status = response.status;
+    e.code = error.code;
     throw e;
   }
   return response.json();

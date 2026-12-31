@@ -15,6 +15,18 @@ export interface PrinterAdapter {
   filament(): Promise<{ spools: CloudFilament[]; warnings: string[] }>;
   disconnect(): void;
 }
-export { BambuCloudAdapter, parseCloudTask, parseCloudFilament } from './bambu-cloud';
-export type { CloudFilament } from './bambu-cloud';
+export {
+  BambuCloudAdapter,
+  parseCloudTask,
+  parseCloudFilament,
+  normalizeBambuModel,
+} from './bambu-cloud';
+export type { CloudFilament, CloudDevice } from './bambu-cloud';
+export {
+  BambuLoginError,
+  normalizeChinaPhone,
+  maskChinaPhone,
+  sendBambuSmsCode,
+  loginBambuWithSmsCode,
+} from './bambu-login';
 export { parse3mf } from './three-mf';

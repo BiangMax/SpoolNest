@@ -11,6 +11,7 @@ const { app } = createApp({
   bambuToken: process.env.BAMBU_ACCESS_TOKEN,
   region: process.env.BAMBU_REGION === 'global' ? 'global' : 'cn',
   publicOrigin: process.env.PUBLIC_ORIGIN,
+  requireAccountSession: true,
 });
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.once(signal, () => {

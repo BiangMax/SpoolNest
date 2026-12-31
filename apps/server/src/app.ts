@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import staticFiles from '@fastify/static';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,13 @@ import { Store } from './service';
 import { createThumbnailLookup } from './job-thumbnails';
 import type { WorkspaceStorage } from './storage';
 import { BambuCloudAdapter, parse3mf } from '../../../packages/printer-adapters/src';
+import {
+  BambuLoginError,
+  loginBambuWithSmsCode,
+  maskChinaPhone,
+  normalizeChinaPhone,
+  sendBambuSmsCode,
+} from '../../../packages/printer-adapters/src';
 import type { BackupCounts } from '../../../packages/shared/src';
 type CloudRecovery = {
   verify(source: string): Promise<{ counts: BackupCounts; capturedAt: string | null }>;
@@ -24,6 +31,81 @@ type CloudRecovery = {
   previousBackup(): Buffer;
   hasPreviousBackup(): boolean;
 };
+type StoredCloudLogin = {
+  token: string;
+  phone: string;
+  loggedInAt: string;
+  expiresAt: string | null;
+  sessionHashes: string[];
+};
+type StoredCloudConfig = {
+  ownerPhone: string | null;
+  login: StoredCloudLogin | null;
+};
+function readCloudConfig(db: WorkspaceStorage): StoredCloudConfig {
+  let ownerPhone: string | null = null;
+  let login: StoredCloudLogin | null = null;
+  try {
+    const row = db.one<{ configuration: string }>(
+      "SELECT configuration FROM integration_config WHERE id='bambu_cloud'",
+    );
+    const config = row ? JSON.parse(row.configuration || '{}') : {};
+    if (typeof config?.ownerPhone === 'string') ownerPhone = normalizeChinaPhone(config.ownerPhone);
+    const value = config?.login;
+    if (
+      value &&
+      typeof value.token === 'string' &&
+      value.token.trim() &&
+      typeof value.phone === 'string' &&
+      typeof value.loggedInAt === 'string'
+    ) {
+      login = {
+        token: value.token,
+        phone: value.phone,
+        loggedInAt: value.loggedInAt,
+        expiresAt: typeof value.expiresAt === 'string' ? value.expiresAt : null,
+        sessionHashes: Array.isArray(value.sessionHashes)
+          ? value.sessionHashes.filter((item: unknown): item is string => typeof item === 'string')
+          : [],
+      };
+      if (!ownerPhone) ownerPhone = normalizeChinaPhone(value.phone);
+    }
+  } catch {
+    // Corrupt or older configuration is treated as no saved login.
+  }
+  return { ownerPhone, login };
+}
+function loginFresh(login: StoredCloudLogin | null) {
+  return !!login && (!login.expiresAt || Date.parse(login.expiresAt) > Date.now());
+}
+const hashSession = (value: string) => createHash('sha256').update(value).digest('hex');
+function cookieSession(header: string | undefined) {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0) continue;
+    if (part.slice(0, separator).trim() !== 'spoolnest_session') continue;
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function hasSessionCookie(cookie: string | undefined, login: StoredCloudLogin | null) {
+  if (!loginFresh(login) || !login) return false;
+  const value = cookieSession(cookie);
+  if (!value) return false;
+  const actual = Buffer.from(hashSession(value));
+  return login.sessionHashes.some((stored) => {
+    const expected = Buffer.from(stored);
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
+}
+function sessionCookieHeader(value: string, maxAge: number, secure: boolean) {
+  return `spoolnest_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
 export type AppOptions = {
   databasePath?: string;
   adminToken?: string;
@@ -34,6 +116,7 @@ export type AppOptions = {
   serveStatic?: boolean;
   recovery?: CloudRecovery;
   backupFormat?: 'db' | 'sql';
+  requireAccountSession?: boolean;
 };
 export function createApp(options: AppOptions = {}) {
   const db = new Database(options.databasePath ?? './data/spoolnest.db');
@@ -58,6 +141,10 @@ export function createStorageApp<T extends WorkspaceStorage>(
   const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
   const store = new Store(db);
   const adapter = new BambuCloudAdapter(options.bambuToken, options.region);
+  const initialCloud = readCloudConfig(db);
+  let ownerPhone = initialCloud.ownerPhone;
+  let loginSession = initialCloud.login;
+  if (loginFresh(loginSession)) adapter.setToken(loginSession!.token);
   const thumbnails = createThumbnailLookup(adapter);
   const readings = new Map<
     string,
@@ -67,14 +154,41 @@ export function createStorageApp<T extends WorkspaceStorage>(
   db.run(
     "UPDATE sync_state SET status='failed',error='上次同步被中断，可继续历史批次或重新刷新' WHERE status='syncing'",
   );
-  const syncState = () => ({
-    ...store.syncState(),
-    configured: adapter.configured,
-    enabled:
-      !!db.one<any>("SELECT enabled FROM integration_config WHERE id='bambu_cloud'")?.enabled &&
-      !!options.experimental,
-    region: adapter.region,
-  });
+  const syncState = () => {
+    const fresh = loginFresh(loginSession);
+    const account = fresh
+      ? {
+          phoneMasked: maskChinaPhone(loginSession!.phone),
+          loggedInAt: loginSession!.loggedInAt,
+          expiresAt: loginSession!.expiresAt,
+        }
+      : null;
+    return {
+      ...store.syncState(),
+      configured: adapter.configured,
+      enabled:
+        !!db.one<any>("SELECT enabled FROM integration_config WHERE id='bambu_cloud'")?.enabled &&
+        (!!options.experimental || fresh),
+      region: adapter.region,
+      loggedIn: fresh,
+      loginExpired: !!loginSession && !fresh,
+      account,
+      authSource: fresh
+        ? ('account' as const)
+        : adapter.configured
+          ? ('environment' as const)
+          : ('none' as const),
+    };
+  };
+  function loginError(error: unknown) {
+    if (error instanceof BambuLoginError) return new DomainError(error.message, error.statusCode);
+    return new DomainError('登录请求失败，请稍后重试', 502);
+  }
+  async function syncPrintersFromCloud() {
+    if (!adapter.configured) return { added: 0, updated: 0, total: 0, serials: [], warnings: [] };
+    const { devices, warnings } = await adapter.devices();
+    return { ...store.syncCloudPrinters(ownerPhone || '', devices), warnings };
+  }
   app.addHook('onClose', async () => db.close());
   app.addHook('onRequest', async (req, reply) => {
     // API paths and generated asset names are ASCII; reject alternate encodings before guards.
@@ -105,12 +219,21 @@ export function createStorageApp<T extends WorkspaceStorage>(
     if (options.publicOrigin) allowedOrigins.add(options.publicOrigin);
     if (origin && !allowedOrigins.has(origin))
       return reply.code(403).send({ message: '拒绝跨源请求' });
-    if (req.url.startsWith('/api/') && req.url !== '/api/health' && options.adminToken) {
+    const apiPath = req.url.split('?')[0];
+    if (apiPath.startsWith('/api/') && apiPath !== '/api/health' && options.adminToken) {
       const actual = Buffer.from(req.headers.authorization?.replace(/^Bearer /, '') || '');
       const expected = Buffer.from(options.adminToken);
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
-        return reply.code(401).send({ message: '请输入管理员访问令牌' });
+        return reply.code(401).send({ code: 'admin_required', message: '请输入管理员访问令牌' });
     }
+    const publicApi = apiPath === '/api/health' || apiPath.startsWith('/api/integration/login/');
+    if (
+      options.requireAccountSession &&
+      apiPath.startsWith('/api/') &&
+      !publicApi &&
+      !hasSessionCookie(req.headers.cookie, loginSession)
+    )
+      return reply.code(401).send({ code: 'login_required', message: '请先登录拓竹账号' });
   });
   app.addHook('onSend', async (req, reply, payload) => {
     reply
@@ -138,18 +261,29 @@ export function createStorageApp<T extends WorkspaceStorage>(
   });
   app.register(multipart, { limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 5 } });
   app.get('/api/health', async () => ({ status: 'ok', version: '0.1.0' }));
-  app.get('/api/overview', async () => ({
-    hasPreviousBackup: options.recovery?.hasPreviousBackup() ?? false,
-    spoolComparison: store.comparison(),
-    restock: store.restock(),
-    spools: store.spools(),
-    jobs: store.jobs(),
-    printers: store.printers(),
-    transactions: store.transactions(),
-    sync: syncState(),
-    settings: store.preferences(),
-    backupFormat,
-  }));
+  app.get('/api/overview', async () => {
+    const account = ownerPhone || null;
+    const state = syncState();
+    if (state.enabled && !store.printers(account).length) {
+      try {
+        await syncPrintersFromCloud();
+      } catch {
+        // Keep the workspace usable even when the cloud device list is temporarily unavailable.
+      }
+    }
+    return {
+      hasPreviousBackup: options.recovery?.hasPreviousBackup() ?? false,
+      spoolComparison: store.comparison(),
+      restock: store.restock(),
+      spools: store.spools(),
+      jobs: store.jobs(),
+      printers: store.printers(account),
+      transactions: store.transactions(),
+      sync: syncState(),
+      settings: store.preferences(),
+      backupFormat,
+    };
+  });
   app.put('/api/restock', async (req) => store.updateRestock(req.body));
   app.get('/api/spools', async () => store.spools());
   app.post('/api/spools', async (req, reply) => reply.code(201).send(store.addSpools(req.body)));
@@ -223,12 +357,34 @@ export function createStorageApp<T extends WorkspaceStorage>(
     }
     return reply.send({ created, duplicates: jobs.length - created, jobs: imported });
   });
-  app.get('/api/printers', async () => store.printers());
+  app.get('/api/printers', async () => store.printers(ownerPhone || null));
+  app.post('/api/printers/sync', async () => {
+    const state = syncState();
+    if (!state.enabled || !state.configured) throw new DomainError('拓竹云端未连接', 409);
+    try {
+      return await syncPrintersFromCloud();
+    } catch (error) {
+      const message = (error as Error).message;
+      throw new DomainError(
+        message.includes('认证')
+          ? '认证失效，请重新登录拓竹账号'
+          : message.includes('HTTP')
+            ? message
+            : '暂时无法读取云端设备列表，请稍后重试',
+        502,
+      );
+    }
+  });
   app.get('/api/printers/presence', async () => {
     const state = syncState();
-    const local = db.all<{ id: string; serial: string }>(
-      "SELECT id,serial FROM printer WHERE serial IS NOT NULL AND serial <> ''",
-    );
+    const local = ownerPhone
+      ? db.all<{ id: string; serial: string }>(
+          "SELECT id,serial FROM printer WHERE serial IS NOT NULL AND serial <> '' AND account_phone=?",
+          ownerPhone,
+        )
+      : db.all<{ id: string; serial: string }>(
+          "SELECT id,serial FROM printer WHERE serial IS NOT NULL AND serial <> ''",
+        );
     if (!state.enabled || !state.configured || !local.length)
       return { checkedAt: null, online: {} };
     try {
@@ -268,7 +424,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
       throw new DomainError('暂时无法读取设备遥测', 503);
     }
   });
-  app.post('/api/printers', async (req) => store.addPrinter(req.body));
+  app.post('/api/printers', async (req) => store.addPrinter(req.body, ownerPhone || ''));
   app.put<{ Params: { id: string } }>('/api/printers/:id', async (req) =>
     store.editPrinter(req.params.id, req.body),
   );
@@ -284,7 +440,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
   app.get('/api/sync', async () => syncState());
   app.post('/api/integration/enable', async (req) => {
     const body = z.object({ acknowledgeExperimental: z.literal(true) }).parse(req.body);
-    if (!options.experimental || !adapter.configured)
+    if (!options.experimental || !options.bambuToken)
       throw new DomainError(
         '请先在服务环境中设置 BAMBU_EXPERIMENTAL=true 和 BAMBU_ACCESS_TOKEN，再重启服务',
       );
@@ -292,13 +448,112 @@ export function createStorageApp<T extends WorkspaceStorage>(
     db.run("UPDATE sync_state SET status='ready',error=NULL WHERE id='bambu_cloud'");
     return syncState();
   });
-  app.post('/api/integration/disconnect', async () => {
+  app.post('/api/integration/login/sms', async (req) => {
+    const raw = req.body as any;
+    if (!raw || raw.acknowledgeExperimental !== true)
+      throw new DomainError('请先阅读并勾选了解实验性接口风险', 400);
+    const body = z
+      .object({
+        phone: z.string().trim().min(1, '请输入手机号').max(20, '手机号格式不正确'),
+      })
+      .parse(raw);
+    if (adapter.region !== 'cn')
+      throw new DomainError('手机验证码登录仅支持中国区账号；全球区账号请使用环境令牌', 400);
+    const phone = normalizeChinaPhone(body.phone);
+    if (!phone) throw new DomainError('请输入正确的 11 位中国区手机号', 400);
+    if (ownerPhone && ownerPhone !== phone)
+      throw new DomainError('此工作空间仅允许已绑定的拓竹账号登录', 403);
+    try {
+      const result = await sendBambuSmsCode(phone);
+      return { sent: true, phoneMasked: maskChinaPhone(result.phone) };
+    } catch (error) {
+      throw loginError(error);
+    }
+  });
+  app.post('/api/integration/login/verify', async (req, reply) => {
+    const raw = req.body as any;
+    if (!raw || raw.acknowledgeExperimental !== true)
+      throw new DomainError('请先阅读并勾选了解实验性接口风险', 400);
+    const body = z
+      .object({
+        phone: z.string().trim().min(1, '请输入手机号').max(20, '手机号格式不正确'),
+        code: z
+          .string()
+          .trim()
+          .regex(/^\d{6}$/, '请输入 6 位数字验证码'),
+      })
+      .parse(raw);
+    if (adapter.region !== 'cn')
+      throw new DomainError('手机验证码登录仅支持中国区账号；全球区账号请使用环境令牌', 400);
+    const phone = normalizeChinaPhone(body.phone);
+    if (!phone) throw new DomainError('请输入正确的 11 位中国区手机号', 400);
+    if (ownerPhone && ownerPhone !== phone)
+      throw new DomainError('此工作空间仅允许已绑定的拓竹账号登录', 403);
+    if (syncing) throw new DomainError('同步进行中，请稍后再登录', 409);
+    let result: Awaited<ReturnType<typeof loginBambuWithSmsCode>>;
+    try {
+      result = await loginBambuWithSmsCode(phone, body.code);
+    } catch (error) {
+      throw loginError(error);
+    }
+    if (syncing) throw new DomainError('同步进行中，请稍后再登录', 409);
+    const now = new Date();
+    const sessionValue = randomBytes(32).toString('base64url');
+    const session: StoredCloudLogin = {
+      token: result.accessToken,
+      phone,
+      loggedInAt: now.toISOString(),
+      expiresAt:
+        result.expiresIn === null
+          ? null
+          : new Date(now.getTime() + result.expiresIn * 1000).toISOString(),
+      sessionHashes: [hashSession(sessionValue)],
+    };
+    const nextOwner = ownerPhone || phone;
+    const config: StoredCloudConfig = { ownerPhone: nextOwner, login: session };
+    db.transaction(() => {
+      db.run(
+        "UPDATE integration_config SET enabled=1,configuration=? WHERE id='bambu_cloud'",
+        JSON.stringify(config),
+      );
+      store.bindPrintersToAccount(nextOwner);
+      db.run("UPDATE sync_state SET status='ready',error=NULL,cursor=NULL WHERE id='bambu_cloud'");
+    });
+    ownerPhone = nextOwner;
+    loginSession = session;
+    adapter.setToken(session.token);
+    thumbnails.clear();
+    readings.clear();
+    try {
+      await syncPrintersFromCloud();
+    } catch {
+      // Login still succeeds when the bound-device list cannot be read right now.
+    }
+    const maxAge = session.expiresAt
+      ? Math.max(1, Math.floor((Date.parse(session.expiresAt) - Date.now()) / 1000))
+      : 30 * 24 * 60 * 60;
+    const secure = !!options.publicOrigin?.startsWith('https://') || req.protocol === 'https';
+    reply.header('Set-Cookie', sessionCookieHeader(sessionValue, maxAge, secure));
+    return syncState();
+  });
+  app.post('/api/integration/disconnect', async (req, reply) => {
     if (syncing) throw new DomainError('同步进行中，请结束后断开', 409);
     adapter.disconnect();
     thumbnails.clear();
     readings.clear();
-    db.run("UPDATE integration_config SET enabled=0 WHERE id='bambu_cloud'");
-    db.run("UPDATE sync_state SET status='unavailable',error=NULL WHERE id='bambu_cloud'");
+    loginSession = null;
+    const config: StoredCloudConfig = { ownerPhone, login: null };
+    db.transaction(() => {
+      db.run(
+        "UPDATE integration_config SET enabled=0,configuration=? WHERE id='bambu_cloud'",
+        JSON.stringify(config),
+      );
+      db.run(
+        "UPDATE sync_state SET status='unavailable',error=NULL,cursor=NULL WHERE id='bambu_cloud'",
+      );
+    });
+    const secure = !!options.publicOrigin?.startsWith('https://') || req.protocol === 'https';
+    reply.header('Set-Cookie', sessionCookieHeader('', 0, secure));
     return syncState();
   });
   app.post('/api/sync', async (req) => {
@@ -365,7 +620,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
     } catch (e) {
       const message = (e as Error).message;
       const safe = message.includes('认证')
-        ? '认证失效，请重新配置令牌'
+        ? '认证失效，请重新登录拓竹账号或更新令牌'
         : message.includes('HTTP')
           ? message
           : '云端请求失败或响应格式不兼容，请检查网络与授权';
@@ -392,7 +647,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
       const message = (e as Error).message;
       throw new DomainError(
         message.includes('认证')
-          ? '认证失效，请重新配置令牌；未更改任何库存'
+          ? '认证失效，请重新登录拓竹账号或更新令牌；未更改任何库存'
           : message.includes('HTTP')
             ? message
             : '云端请求失败或响应格式不兼容，未更改任何库存',

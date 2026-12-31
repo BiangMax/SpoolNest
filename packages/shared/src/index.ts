@@ -196,6 +196,14 @@ export type SyncState = {
   configured: boolean;
   enabled: boolean;
   region: string;
+  loggedIn: boolean;
+  loginExpired: boolean;
+  account: {
+    phoneMasked: string;
+    loggedInAt: string;
+    expiresAt: string | null;
+  } | null;
+  authSource: 'account' | 'environment' | 'none';
 };
 export const spoolComparisonSchema = z.object({
   id: z.string(),

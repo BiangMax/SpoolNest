@@ -1,13 +1,12 @@
 import { DurableObject, type WorkspaceDurableState } from 'cloudflare:workers';
 import { httpServerHandler } from 'cloudflare:node';
 import { createStorageApp } from '../server/src/app';
-import { isAuthorized, type AccessOptions } from './access';
 import { readMigration } from './schema';
 import { DurableDatabase } from './storage';
 
 const productionOrigin = 'https://spoolnest.pages.dev';
 const privateHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-type BackendEnvironment = AccessOptions & {
+type BackendEnvironment = {
   WORKSPACE: {
     getByName(name: string): {
       serve(request: Request): Promise<Response>;
@@ -33,6 +32,7 @@ export class Workspace extends DurableObject<BackendEnvironment> {
           publicOrigin: productionOrigin,
           serveStatic: false,
           backupFormat: 'sql',
+          requireAccountSession: true,
           recovery: {
             verify: (source) =>
               env.WORKSPACE.getByName('spoolnest-backup-verifier').verifyBackup(source),
@@ -61,8 +61,6 @@ export class Workspace extends DurableObject<BackendEnvironment> {
   async serve(request: Request): Promise<Response> {
     const forwarded = new Request(request);
     forwarded.headers.delete('cf-access-jwt-assertion');
-    forwarded.headers.delete('cookie');
-    forwarded.headers.delete('authorization');
     return this.handler.fetch(forwarded);
   }
 }
@@ -72,12 +70,6 @@ export default {
     const url = new URL(request.url);
     if (url.origin !== productionOrigin || !url.pathname.startsWith('/api/')) {
       return Response.json({ message: '接口不存在' }, { status: 404, headers: privateHeaders });
-    }
-    if (!(await isAuthorized(request, env))) {
-      return Response.json(
-        { message: '请先登录工作空间' },
-        { status: 403, headers: privateHeaders },
-      );
     }
     return env.WORKSPACE.getByName('spoolnest-owner').serve(request);
   },

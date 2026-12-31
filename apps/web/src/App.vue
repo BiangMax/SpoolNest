@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Search, Sun, Moon, Menu, Check, ShieldCheck, X, CircleAlert } from 'lucide-vue-next';
+import {
+  Search,
+  Sun,
+  Moon,
+  Menu,
+  Check,
+  ShieldCheck,
+  X,
+  CircleAlert,
+  LogIn,
+} from 'lucide-vue-next';
 import {
   DialogRoot,
   DialogPortal,
@@ -14,6 +24,7 @@ import WorkspaceNav from './components/WorkspaceNav.vue';
 import { useWorkspace } from './lib/store';
 import { setToken } from './lib/api';
 import ReviewDrawer from './components/ReviewDrawer.vue';
+import BambuLoginModal from './components/BambuLoginModal.vue';
 const store = useWorkspace(),
   route = useRoute(),
   router = useRouter(),
@@ -21,6 +32,7 @@ const store = useWorkspace(),
   dark = ref(localStorage.getItem('spoolnest-theme') !== 'light'),
   search = ref(''),
   token = ref(''),
+  loginOpen = ref(false),
   menuTrigger = ref<HTMLButtonElement>();
 const mobileViewport = window.matchMedia('(max-width: 760px)');
 function closeDesktopMenu() {
@@ -89,9 +101,9 @@ function unlock() {
               placeholder="搜索你的耗材…"
             /><kbd>↵</kbd>
           </form>
-          <RouterLink to="/settings" class="connection-label"
-            ><span class="status-dot" :class="store.data?.sync.enabled ? 'green' : 'gray'" />{{
-              store.data?.sync.enabled ? '拓竹同步已启用' : '拓竹同步未启用'
+          <RouterLink v-if="store.data" to="/settings" class="connection-label"
+            ><span class="status-dot" :class="store.data.sync.enabled ? 'green' : 'gray'" />{{
+              store.data.sync.enabled ? '拓竹同步已启用' : '拓竹同步未启用'
             }}</RouterLink
           ><span class="top-divider" /><button
             class="icon-button"
@@ -104,19 +116,31 @@ function unlock() {
       </header>
       <main class="main-content">
         <div v-if="store.authRequired" class="auth-card panel">
-          <ShieldCheck :size="32" />
-          <h1>打开你的工作空间</h1>
-          <p class="muted">此服务已开启访问保护，请输入服务配置的管理员令牌。</p>
-          <form @submit.prevent="unlock">
-            <input
-              v-model="token"
-              type="password"
-              placeholder="管理员访问令牌"
-              required
-              autocomplete="off"
-              aria-label="管理员访问令牌"
-            /><button class="button primary">解锁工作空间</button>
-          </form>
+          <template v-if="store.authMode === 'admin'">
+            <ShieldCheck :size="32" />
+            <h1>打开你的工作空间</h1>
+            <p class="muted">此服务已开启访问保护，请输入服务配置的管理员令牌。</p>
+            <form @submit.prevent="unlock">
+              <input
+                v-model="token"
+                type="password"
+                placeholder="管理员访问令牌"
+                required
+                autocomplete="off"
+                aria-label="管理员访问令牌"
+              /><button class="button primary">解锁工作空间</button>
+            </form>
+          </template>
+          <template v-else>
+            <ShieldCheck :size="32" />
+            <h1>登录后查看工作空间</h1>
+            <p class="muted">
+              当前未登录或登录已失效。请使用工作空间绑定的拓竹账号登录，登录后才会显示与账号匹配的库存、打印任务与设备信息。
+            </p>
+            <button class="button primary auth-login-button" @click="loginOpen = true">
+              <LogIn :size="16" />登录拓竹账号
+            </button>
+          </template>
         </div>
         <div v-else-if="store.error" class="error-banner" role="alert">
           <CircleAlert :size="18" /><span class="grow">{{ store.error }}</span
@@ -138,6 +162,6 @@ function unlock() {
       ><div v-if="store.notice" class="toast" role="status">
         <Check :size="17" />{{ store.notice }}
       </div></Transition
-    ><ReviewDrawer />
+    ><ReviewDrawer /><BambuLoginModal v-model:open="loginOpen" />
   </div>
 </template>

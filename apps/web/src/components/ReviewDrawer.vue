@@ -6,12 +6,24 @@ import {
   ArrowRight,
   AlertTriangle,
   Check,
+  ChevronDown,
   Link2,
   Printer,
   Clock3,
   ShieldCheck,
 } from 'lucide-vue-next';
+import {
+  SelectRoot,
+  SelectTrigger,
+  SelectPortal,
+  SelectContent,
+  SelectViewport,
+  SelectItem,
+  SelectItemText,
+  SelectItemIndicator,
+} from 'reka-ui';
 import Modal from './Modal.vue';
+import ColorSwatch from './ColorSwatch.vue';
 import { useWorkspace } from '../lib/store';
 import { grams, date, shortId } from '../lib/format';
 import { printLabels, sourceLabels, type Spool } from '../../../../packages/shared/src';
@@ -88,6 +100,13 @@ function available(materialId: string) {
   return [...store.spools]
     .filter((s) => s.status !== 'archived')
     .sort((a, b) => score(b) - score(a));
+}
+const NO_SPOOL = 'unselected';
+function chosenSpool(spoolId: string) {
+  return store.spools.find((s) => s.id === spoolId) || null;
+}
+function spoolOptionLabel(s: Spool) {
+  return `${s.product.brand} · ${s.product.material} · ${s.product.colorName || s.product.colorHex} · #${shortId(s.id)} · ${grams(s.remainingMg)}g · ${s.location || '位置未填'}${s.installed.length ? ' · 已安装' : ''}`;
 }
 const previews = computed(() => {
   const amounts = new Map<string, { restore: number; deduct: number }>();
@@ -235,21 +254,57 @@ async function submit() {
           :key="row.key"
           class="allocation"
         >
-          <label class="spool-select"
-            ><span>库存料卷</span
-            ><select v-model="row.spoolId" :aria-label="`材料 ${index + 1} 的库存料卷`">
-              <option value="" disabled>选择品牌与具体料卷…</option>
-              <option v-for="s in available(material.id)" :key="s.id" :value="s.id">
-                {{ s.product.brand }} · {{ s.product.material }} ·
-                {{ s.product.colorName || s.product.colorHex }} · #{{ shortId(s.id) }} ·
-                {{ grams(s.remainingMg) }}g · {{ s.location || '位置未填'
-                }}{{ s.installed.length ? ' · 已安装' : '' }}
-              </option></select
-            ><small v-if="row.spoolId">{{
-              store.spools.find((s) => s.id === row.spoolId)?.installed.join(' / ') ||
-              '当前未绑定设备'
-            }}</small></label
-          ><label class="usage-input"
+          <div class="spool-select">
+            <span :id="`spool-label-${row.key}`">库存料卷</span>
+            <SelectRoot
+              :model-value="row.spoolId || NO_SPOOL"
+              @update:model-value="
+                row.spoolId = !$event || $event === NO_SPOOL ? '' : String($event)
+              "
+            >
+              <SelectTrigger
+                class="color-filter-trigger binding-spool-trigger review-spool-trigger"
+                :aria-labelledby="`spool-label-${row.key}`"
+              >
+                <template v-if="chosenSpool(row.spoolId)">
+                  <ColorSwatch :color="chosenSpool(row.spoolId)!.product.colorHex" />
+                  <span class="review-spool-trigger-label">{{
+                    spoolOptionLabel(chosenSpool(row.spoolId)!)
+                  }}</span>
+                </template>
+                <span v-else class="review-spool-placeholder">选择品牌与具体料卷…</span>
+                <ChevronDown :size="14" aria-hidden="true" />
+              </SelectTrigger>
+              <SelectPortal>
+                <SelectContent
+                  class="color-filter-options binding-spool-options review-spool-options"
+                  position="popper"
+                  :side-offset="6"
+                >
+                  <SelectViewport>
+                    <SelectItem
+                      v-for="s in available(material.id)"
+                      :key="s.id"
+                      :value="s.id"
+                      class="color-filter-option"
+                    >
+                      <ColorSwatch :color="s.product.colorHex" />
+                      <SelectItemText class="review-spool-option-text">{{
+                        spoolOptionLabel(s)
+                      }}</SelectItemText>
+                      <SelectItemIndicator class="color-filter-check"
+                        ><Check :size="14"
+                      /></SelectItemIndicator>
+                    </SelectItem>
+                  </SelectViewport>
+                </SelectContent>
+              </SelectPortal>
+            </SelectRoot>
+            <small v-if="row.spoolId">{{
+              chosenSpool(row.spoolId)?.installed.join(' / ') || '当前未绑定设备'
+            }}</small>
+          </div>
+          <label class="usage-input"
             ><span>确认消耗</span>
             <div class="input-unit">
               <input

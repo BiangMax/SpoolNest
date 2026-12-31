@@ -5,6 +5,7 @@ import keepLocal from '../server/migrations/004_cloud_keep_local.sql';
 import spoolChangeBatch from '../server/migrations/005_spool_change_batch.sql';
 
 import restock from '../server/migrations/006_restock_rule.sql';
+import printerAccount from '../server/migrations/007_printer_account.sql';
 
 const migrations: Record<string, string> = {
   '001_initial.sql': initial,
@@ -13,6 +14,7 @@ const migrations: Record<string, string> = {
   '004_cloud_keep_local.sql': keepLocal,
   '005_spool_change_batch.sql': spoolChangeBatch,
   '006_restock_rule.sql': restock,
+  '007_printer_account.sql': printerAccount,
 };
 
 export function readMigration(file: string): string {

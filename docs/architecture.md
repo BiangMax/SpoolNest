@@ -15,4 +15,4 @@ Vue 3 / TypeScript / Vite / Vue Router / Pinia；Fastify / Zod；Node.js 24 自�
 
 同步唯一键 `(source, external_device_id, external_id)`。已存在核对历史的任务不重写材料/人工结果。3MF 文件摘要 + plate index 去重，只代表同一个切片文件导入；重复打印应另建手动任务。同步任务与导入均不写库存流水。
 
-默认不创建示例数据。测试仅使用临时 SQLite；正式数据库、备份、凭据不进 Git。服务默认仅 127.0.0.1；非 loopback 必须设置强 ADMIN_TOKEN。拒绝跨源写入、校验 Host，管理 Token 仅存浏览器会话内存。云 Token 仅从环境变量读取，不返回给浏览器、不写日志或数据库。不能承诺未授权、未实机验证的设备能力。
+默认不创建示例数据。测试仅使用临时 SQLite；正式数据库、备份、凭据不进 Git。服务默认仅 127.0.0.1；非 loopback 必须设置强 ADMIN_TOKEN。拒绝跨源写入、校验 Host，管理 Token 仅存浏览器会话内存。环境变量中的云 Token 不返回给浏览器、不写日志或数据库；网页手机验证码登录成功后，登录令牌仅保存在服务端 `integration_config`，不返回给浏览器，但会包含在数据库备份中，并签发 HttpOnly 会话 Cookie；启用账号会话门禁时未登录请求只返回 401，前端仅显示页面框架与导航。工作空间绑定首次登录的拓竹账号，其他账号被拒绝。云端绑定打印机通过 `/user/bind` 同步并按 `printer.account_phone` 归属账号，手动打印机在首次登录时归入该账号；同一账号跨设备登录共享这些设备。不能承诺未授权、未实机验证的设备能力。

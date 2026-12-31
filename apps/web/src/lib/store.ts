@@ -7,6 +7,7 @@ export const useWorkspace = defineStore('workspace', () => {
     loading = ref(false),
     error = ref(''),
     authRequired = ref(false),
+    authMode = ref<'admin' | 'login' | ''>(''),
     notice = ref(''),
     busy = ref(false),
     reviewJob = ref<Job | null>(null);
@@ -33,9 +34,13 @@ export const useWorkspace = defineStore('workspace', () => {
       data.value = await api<Overview>('/overview');
       error.value = '';
       authRequired.value = false;
+      authMode.value = '';
     } catch (e) {
       error.value = (e as Error).message;
-      authRequired.value = (e as any).status === 401;
+      const status = (e as { status?: number }).status;
+      const code = (e as { code?: string }).code;
+      authRequired.value = status === 401;
+      authMode.value = status === 401 ? (code === 'admin_required' ? 'admin' : 'login') : '';
     } finally {
       loading.value = false;
     }
@@ -157,6 +162,7 @@ export const useWorkspace = defineStore('workspace', () => {
     loading,
     error,
     authRequired,
+    authMode,
     notice,
     busy,
     reviewJob,

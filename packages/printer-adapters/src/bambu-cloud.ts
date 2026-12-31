@@ -85,6 +85,44 @@ export type CloudFilament = {
   amsId: number | null;
   slot: string | null;
 };
+export type CloudDevice = {
+  serial: string;
+  name: string | null;
+  model: string;
+  modelCode: string | null;
+  online: boolean | null;
+  printStatus: string | null;
+};
+const bindDevice = z
+  .object({
+    dev_id: z.string().trim().min(1).max(100),
+    name: z.string().max(120).nullable().optional(),
+    dev_product_name: z.string().max(120).nullable().optional(),
+    dev_model_name: z.string().max(120).nullable().optional(),
+    online: z.unknown().optional(),
+    print_status: z.string().max(60).nullable().optional(),
+  })
+  .passthrough();
+const MODEL_CODES: Record<string, string> = {
+  N1: 'A1 mini',
+  N6: 'X2D',
+  'N6-V2': 'X2D',
+};
+export function normalizeBambuModel(
+  productName?: string | null,
+  modelCode?: string | null,
+  deviceName?: string | null,
+): string {
+  for (const label of [productName, deviceName]) {
+    if (typeof label !== 'string') continue;
+    if (/a1\s*mini/i.test(label)) return 'A1 mini';
+    if (/x2d/i.test(label)) return 'X2D';
+  }
+  const code = typeof modelCode === 'string' ? modelCode.trim() : '';
+  if (code && MODEL_CODES[code]) return MODEL_CODES[code];
+  const product = typeof productName === 'string' ? productName.trim() : '';
+  return (product || code || '未知设备').slice(0, 100);
+}
 export function parseCloudFilament(raw: unknown): CloudFilament | null {
   const r = filamentHit.safeParse(raw);
   if (!r.success) return null;
@@ -182,6 +220,10 @@ export class BambuCloudAdapter implements PrinterAdapter {
     const host = this.region === 'cn' ? 'cn.mqtt.bambulab.com' : 'us.mqtt.bambulab.com';
     return readTelemetry(host, this.mqttUsername, this.token, serial, model);
   }
+  setToken(token: string | undefined) {
+    this.token = token;
+    this.mqttUsername = undefined;
+  }
   disconnect() {
     this.mqttUsername = undefined;
     this.token = undefined;
@@ -205,16 +247,37 @@ export class BambuCloudAdapter implements PrinterAdapter {
     if (text.length > 8_000_000) throw new Error('云端响应过大');
     return JSON.parse(text);
   }
-  async testConnection() {
+  async devices() {
     const data = z
-      .object({ devices: z.array(z.unknown()) })
+      .object({ devices: z.array(z.unknown()).max(100) })
       .parse(await this.get('/v1/iot-service/api/user/bind'));
-    const devices: { serial: string; online: boolean }[] = [];
+    const devices: CloudDevice[] = [];
+    const warnings: string[] = [];
     for (const raw of data.devices) {
-      const device = z.object({ dev_id: z.string().min(1), online: z.boolean() }).safeParse(raw);
-      if (device.success) devices.push({ serial: device.data.dev_id, online: device.data.online });
+      const parsed = bindDevice.safeParse(raw);
+      if (!parsed.success) {
+        warnings.push('一条云端设备记录缺少可靠标识或结构不兼容，已跳过');
+        continue;
+      }
+      const d = parsed.data;
+      devices.push({
+        serial: d.dev_id,
+        name: d.name?.trim() || null,
+        model: normalizeBambuModel(d.dev_product_name, d.dev_model_name, d.name),
+        modelCode: d.dev_model_name?.trim() || null,
+        online: typeof d.online === 'boolean' ? d.online : null,
+        printStatus: d.print_status?.trim() || null,
+      });
     }
-    return { devices };
+    return { devices, warnings };
+  }
+  async testConnection() {
+    const { devices } = await this.devices();
+    return {
+      devices: devices
+        .filter((device) => typeof device.online === 'boolean')
+        .map((device) => ({ serial: device.serial, online: device.online as boolean })),
+    };
   }
   async history(offset = 0) {
     const data = z

@@ -11,10 +11,12 @@ import {
   Info,
   Settings2,
   LockKeyhole,
+  LogIn,
   ArrowRight,
   CheckCircle2,
 } from 'lucide-vue-next';
 import CloudRecovery from '../components/CloudRecovery.vue';
+import BambuLoginModal from '../components/BambuLoginModal.vue';
 import PageHeading from '../components/PageHeading.vue';
 import { useWorkspace } from '../lib/store';
 import { download } from '../lib/api';
@@ -24,12 +26,19 @@ const store = useWorkspace(),
   threshold = ref((store.data?.settings.lowStockMg ?? 150000) / 1000),
   timezone = ref(store.data?.settings.timezone || 'Asia/Shanghai'),
   enableOpen = ref(false),
+  loginOpen = ref(false),
   ack = ref(false),
   error = ref(''),
   saving = ref(false),
   backupBusy = ref(false),
   disconnectOpen = ref(false);
 const backupFormat = computed(() => store.data?.backupFormat ?? 'db');
+const loggedIn = computed(() => !!store.data?.sync.loggedIn);
+const loginAccount = computed(() => store.data?.sync.account ?? null);
+function openLogin() {
+  enableOpen.value = false;
+  loginOpen.value = true;
+}
 async function scrollToComparison() {
   if (location.hash === '#comparison') {
     await nextTick();
@@ -160,19 +169,28 @@ async function preferences() {
               }}</strong></span
             >
           </div>
+          <div v-if="loggedIn" class="account-login-state" role="status">
+            <CheckCircle2 :size="16" />
+            <span
+              >已登录拓竹账号 <strong>{{ loginAccount?.phoneMasked }}</strong></span
+            >
+            <small>登录于 {{ date(loginAccount?.loggedInAt || null) }}</small>
+          </div>
+          <div v-else-if="store.data?.sync.loginExpired" class="error-banner" role="alert">
+            拓竹账号登录已过期，请重新登录。
+          </div>
           <div v-if="store.data?.sync.error" class="error-banner">{{ store.data.sync.error }}</div>
           <div class="setup-steps">
             <div>
               <span>1</span>
-              <p>
-                在服务环境中设置 <code>BAMBU_EXPERIMENTAL=true</code>、<code>BAMBU_REGION</code>
-                与你授权的 <code>BAMBU_ACCESS_TOKEN</code>。
-              </p>
+              <p>点击“登录拓竹账号”，输入中国区手机号并获取短信验证码。</p>
             </div>
             <div>
               <span>2</span>
               <p>
-                重启服务，阅读接入报告后启用。SpoolNest 不采集账户密码，不要求关闭打印机安全设置。
+                输入 6 位验证码完成登录；SpoolNest 不保存账号密码。也可在服务环境中配置
+                <code>BAMBU_EXPERIMENTAL=true</code>、<code>BAMBU_REGION</code> 与
+                <code>BAMBU_ACCESS_TOKEN</code> 后使用环境令牌启用。
               </p>
             </div>
             <div>
@@ -184,13 +202,19 @@ async function preferences() {
             <button
               v-if="!store.data?.sync.enabled"
               class="button primary"
+              @click="loginOpen = true"
+            >
+              <LogIn :size="15" />登录拓竹账号</button
+            ><button
+              v-if="!store.data?.sync.enabled"
+              class="button"
               @click="
                 enableOpen = true;
                 ack = false;
                 error = '';
               "
             >
-              了解并启用</button
+              使用环境令牌</button
             ><template v-else
               ><button class="button primary" :disabled="store.busy" @click="store.sync()">
                 <RefreshCw :size="15" />同步最近任务</button
@@ -204,7 +228,7 @@ async function preferences() {
               ><button class="button" :disabled="store.busy" @click="store.syncSpools()">
                 <RefreshCw :size="15" />同步云端库存</button
               ><button class="button" @click="disconnectOpen = true">
-                <Unplug :size="15" />断开授权
+                <Unplug :size="15" />{{ loggedIn ? '退出登录' : '断开授权' }}
               </button></template
             ><a
               href="https://github.com/BiangMax/SpoolNest/blob/main/docs/bambu-integration.md"
@@ -388,12 +412,12 @@ async function preferences() {
         <div>
           <h3>访问与凭据安全</h3>
           <p v-if="backupFormat === 'sql'">
-            工作空间由 Cloudflare Access
-            保护。拓竹令牌通过服务端密钥配置，请妥善保管下载的数据库备份。
+            工作空间由拓竹账号登录会话保护：未登录时只显示页面框架，不返回库存、任务等数据。登录令牌与浏览器会话仅保存在服务端，不会返回网页；下载的数据库备份会包含该令牌，请妥善保管。
           </p>
           <p v-else>
-            默认仅监听 127.0.0.1。对外监听必须配置强管理员令牌。令牌不会写入数据库或
-            GitHub；请自行保护 .env 和数据库备份。
+            默认仅监听
+            127.0.0.1。对外监听必须配置强管理员令牌。账号登录令牌保存在服务端数据库，环境令牌放在
+            .env；两者都不会发送到浏览器，但数据库备份会包含登录令牌，请自行妥善保管。
           </p>
         </div>
       </section>
@@ -418,6 +442,15 @@ async function preferences() {
       ><input v-model="ack" type="checkbox" />我了解非公开接口风险，授权 SpoolNest
       使用服务配置的令牌只读获取任务。</label
     >
+    <div class="login-entry-option">
+      <div>
+        <strong>没有配置环境令牌？</strong>
+        <span>可直接用中国区拓竹账号和手机验证码登录。</span>
+      </div>
+      <button type="button" class="button" @click="openLogin">
+        <LogIn :size="15" />登录拓竹账号
+      </button>
+    </div>
     <div v-if="error" class="error-banner">{{ error }}</div>
     <template #footer
       ><button class="button" @click="enableOpen = false">取消</button
@@ -429,12 +462,18 @@ async function preferences() {
     v-model:open="disconnectOpen"
     title="断开云端授权？"
     description="保留历史任务和库存，禁用后续云端同步。"
-    ><p>
+    ><p v-if="loggedIn">
+      将退出当前拓竹账号登录，并清除服务端保存的登录令牌。若同时配置了环境变量
+      <code>BAMBU_ACCESS_TOKEN</code>，请自行从部署环境或 .env 中移除。
+    </p>
+    <p v-else>
       将清除当前进程的令牌。请从部署环境或 .env 中移除 BAMBU_ACCESS_TOKEN，以免服务重启后重新读取。
     </p>
     <template #footer
       ><button class="button" @click="disconnectOpen = false">取消</button
-      ><button class="button primary" @click="disconnect">断开并清除内存凭据</button></template
+      ><button class="button primary" @click="disconnect">
+        {{ loggedIn ? '退出登录并断开' : '断开并清除内存凭据' }}
+      </button></template
     ></Modal
-  >
+  ><BambuLoginModal v-model:open="loginOpen" />
 </template>

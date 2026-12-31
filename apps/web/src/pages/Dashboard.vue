@@ -16,6 +16,7 @@ import {
   ChevronRight,
 } from 'lucide-vue-next';
 import { useWorkspace } from '../lib/store';
+import { printerModelImage } from '../lib/printer-images';
 import { weight, grams, date, dayKey } from '../lib/format';
 import { printLabels } from '../../../../packages/shared/src';
 import PageHeading from '../components/PageHeading.vue';
@@ -286,12 +287,16 @@ const greeting = computed(() =>
   </div>
   <section class="device-strip">
     <div>
-      <Printer :size="21" /><strong>打印设备</strong
+      <Printer :size="21" /><strong>我的设备</strong
       ><span>{{ store.printers.length }} 台已添加</span>
     </div>
     <template v-if="store.printers.length"
       ><RouterLink v-for="p in store.printers" :key="p.id" to="/printers" class="device-pill"
-        ><span class="status-dot gray" /><strong>{{ p.name }}</strong
+        ><img
+          v-if="printerModelImage(p.model)"
+          class="device-pill-photo"
+          :src="printerModelImage(p.model) || undefined"
+          alt="" /><span v-else class="status-dot gray" /><strong>{{ p.name }}</strong
         ><span>{{ p.lastSyncAt ? '最近同步 ' + date(p.lastSyncAt) : '状态未验证' }}</span
         ><ChevronRight :size="14" /></RouterLink></template
     ><RouterLink v-else to="/printers" class="text-link"

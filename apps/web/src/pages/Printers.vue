@@ -23,21 +23,15 @@ import {
   SelectItemText,
   SelectItemIndicator,
 } from 'reka-ui';
-import a1MiniImage from '../assets/printers/a1-mini.webp';
-import x2dImage from '../assets/printers/x2d.webp';
 import PrinterTelemetryPanel from '../components/PrinterTelemetryPanel.vue';
 import PageHeading from '../components/PageHeading.vue';
 import { useWorkspace } from '../lib/store';
+import { printerModelImage } from '../lib/printer-images';
 import { date, grams, shortId } from '../lib/format';
 import { type Printer as PrinterType, type PrinterPresence } from '../../../../packages/shared/src';
 import Modal from '../components/Modal.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { api } from '../lib/api';
-// Official product images from the A-series and X-series pages of the Bambu Lab Wiki.
-const modelImages = new Map([
-  ['A1 mini', a1MiniImage],
-  ['X2D', x2dImage],
-]);
 const store = useWorkspace(),
   open = ref(false),
   editing = ref<PrinterType | null>(null),
@@ -89,10 +83,20 @@ function resetPresence() {
   void refresh();
 }
 watch(lookupKey, resetPresence, { immediate: true });
+async function syncDevices() {
+  if (!enabled.value) return;
+  try {
+    await api('/printers/sync', { method: 'POST' });
+    await store.load();
+  } catch {
+    // Keep any already stored devices visible when the cloud list is temporarily unavailable.
+  }
+}
 let timer: ReturnType<typeof setInterval>;
 onMounted(() => {
   timer = setInterval(refresh, 60_000);
   document.addEventListener('visibilitychange', resetPresence);
+  void syncDevices();
 });
 onUnmounted(() => {
   clearInterval(timer);
@@ -229,9 +233,9 @@ async function showHistory() {
           >
         </div>
         <img
-          v-if="modelImages.has(p.model)"
+          v-if="printerModelImage(p.model)"
           class="printer-product-photo"
-          :src="modelImages.get(p.model)"
+          :src="printerModelImage(p.model) || undefined"
           alt=""
         />
         <button class="icon-button" aria-label="编辑打印机" @click="add(p)">

@@ -5,6 +5,7 @@ export const migrations = [
   '004_cloud_keep_local.sql',
   '005_spool_change_batch.sql',
   '006_restock_rule.sql',
+  '007_printer_account.sql',
 ];
 export const SCHEMA_VERSION = migrations.length;
 

@@ -829,6 +829,12 @@ code {
 .device-pill strong {
   overflow-wrap: anywhere;
 }
+.device-pill-photo {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
 .device-pill span:last-of-type {
   flex-shrink: 0;
   color: var(--muted);
@@ -977,6 +983,14 @@ code {
 .color-filter-swatch.all-colors {
   background: conic-gradient(#f37070, #f6df73, #81ce96, #7cb8eb, #bc91df, #f37070);
 }
+.color-filter-swatch.swatch-missing {
+  border-style: dashed;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--surface-soft) 0 4px,
+    var(--border-strong) 4px 5px
+  );
+}
 .color-filter-options {
   z-index: 50;
   min-width: var(--reka-select-trigger-width);
@@ -1029,6 +1043,36 @@ code {
 .binding-spool-label small {
   display: block;
   color: var(--muted);
+  font-size: 11px;
+}
+.review-spool-trigger {
+  width: 100%;
+  height: auto;
+  min-height: 35px;
+  padding: 7px 10px;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.review-spool-trigger-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-spool-placeholder {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+}
+.review-spool-option-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-spool-options .color-filter-option {
   font-size: 11px;
 }
 .toolbar input[type='date'] {
@@ -1853,13 +1897,15 @@ tbody tr:hover {
   gap: 10px;
   align-items: start;
 }
-.allocation label {
+.allocation label,
+.allocation .spool-select {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.allocation label > span {
+.allocation label > span,
+.allocation .spool-select > span {
   font-size: 11px;
   color: var(--secondary);
 }
@@ -1868,7 +1914,8 @@ tbody tr:hover {
   width: 100%;
   font-size: 11px;
 }
-.allocation label small {
+.allocation label small,
+.allocation .spool-select > small {
   font-size: 11px;
   color: var(--muted);
 }
@@ -2307,6 +2354,113 @@ tbody tr:hover {
   color: var(--muted);
   margin-top: 18px;
 }
+.account-login-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 11px 13px;
+  border-radius: var(--radius-control);
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 12px;
+}
+.account-login-state > svg {
+  flex: none;
+}
+.account-login-state strong {
+  font-weight: 600;
+}
+.account-login-state small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+.login-phone-row,
+.login-code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.login-phone-row input,
+.login-code-row input {
+  flex: 1;
+  min-width: 0;
+}
+.login-phone-row .button {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 8px 12px;
+}
+.login-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 12px 0;
+  padding: 11px 13px;
+  border-radius: var(--radius-control);
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.login-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.login-error {
+  justify-content: flex-start;
+  align-items: flex-start;
+  font-size: 11px;
+}
+.login-error > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.login-security {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.login-security > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.login-entry-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+}
+.login-entry-option strong {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.login-entry-option span {
+  color: var(--muted);
+}
+.login-entry-option .button {
+  flex: none;
+  white-space: nowrap;
+}
 .settings-row {
   display: flex;
   align-items: center;
@@ -2363,6 +2517,9 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.auth-login-button {
+  margin-top: 22px;
 }
 .toast {
   position: fixed;

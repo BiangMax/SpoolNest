@@ -513,7 +513,7 @@ export class Store {
   jobs(): Job[] {
     return this.db
       .all<any>(
-        'SELECT j.*,p.name AS printer_name FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY j.created_at DESC,j.id',
+        'SELECT j.*,p.name AS printer_name FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC',
       )
       .map((row) => ({
         ...camel(row),
@@ -844,8 +844,11 @@ export class Store {
       return this.job(id);
     });
   }
-  printers(): Printer[] {
-    return this.db.all<any>('SELECT * FROM printer ORDER BY name').map((p) => ({
+  printers(accountPhone: string | null = null): Printer[] {
+    const rows = accountPhone
+      ? this.db.all<any>('SELECT * FROM printer WHERE account_phone=? ORDER BY name', accountPhone)
+      : this.db.all<any>('SELECT * FROM printer ORDER BY name');
+    return rows.map(({ account_phone: _accountPhone, ...p }) => ({
       ...camel(p),
       extruders: this.db
         .all<any>('SELECT * FROM printer_extruder WHERE printer_id=?', p.id)
@@ -858,43 +861,97 @@ export class Store {
         .map(camel),
     }));
   }
-  addPrinter(raw: unknown) {
+  private createDefaultPrinterTopology(printerId: string, model: string) {
+    if (model === 'A1 mini') {
+      const extruder = randomUUID();
+      this.db.run('INSERT INTO printer_extruder VALUES(?,?,?,0)', extruder, printerId, '喷嘴');
+      for (let i = 1; i <= 4; i++)
+        this.db.run(
+          'INSERT INTO printer_slot VALUES(?,?,?,?,?)',
+          randomUUID(),
+          printerId,
+          extruder,
+          `AMS lite · ${i}`,
+          'ams_lite',
+        );
+      this.db.run(
+        'INSERT INTO printer_slot VALUES(?,?,?,?,?)',
+        randomUUID(),
+        printerId,
+        extruder,
+        '外置料卷',
+        'external',
+      );
+    } else if (model === 'X2D') {
+      for (const name of ['左主喷嘴 · 直驱', '右辅助喷嘴 · 远程挤出'])
+        this.db.run('INSERT INTO printer_extruder VALUES(?,?,?,0)', randomUUID(), printerId, name);
+    }
+  }
+  addPrinter(raw: unknown, accountPhone = '') {
     const input = printerSchema.parse(raw);
     return this.db.transaction(() => {
       const id = randomUUID();
       this.db.run(
-        'INSERT INTO printer(id,name,model,serial,connection) VALUES(?,?,?,?,?)',
+        'INSERT INTO printer(id,name,model,serial,connection,account_phone) VALUES(?,?,?,?,?,?)',
         id,
         input.name,
         input.model,
         input.serial || null,
         input.connection,
+        accountPhone,
       );
-      if (input.model === 'A1 mini') {
-        const extruder = randomUUID();
-        this.db.run('INSERT INTO printer_extruder VALUES(?,?,?,0)', extruder, id, '喷嘴');
-        for (let i = 1; i <= 4; i++)
+      this.createDefaultPrinterTopology(id, input.model);
+      return required(this.printers(accountPhone || null).find((p) => p.id === id));
+    });
+  }
+  bindPrintersToAccount(accountPhone: string) {
+    this.db.run("UPDATE printer SET account_phone=? WHERE account_phone=''", accountPhone);
+  }
+  syncCloudPrinters(
+    accountPhone: string,
+    devices: {
+      serial: string;
+      name: string | null;
+      model: string;
+      modelCode: string | null;
+      online: boolean | null;
+      printStatus: string | null;
+    }[],
+  ) {
+    return this.db.transaction(() => {
+      let added = 0;
+      let updated = 0;
+      const serials: string[] = [];
+      for (const device of devices) {
+        const serial = device.serial.trim();
+        if (!serial) continue;
+        serials.push(serial);
+        const model = (device.model || '').trim().slice(0, 100) || '未知设备';
+        const cloudName = (device.name || '').trim().slice(0, 100) || model;
+        const existing = this.db.one<any>('SELECT id FROM printer WHERE serial=?', serial);
+        if (existing) {
           this.db.run(
-            'INSERT INTO printer_slot VALUES(?,?,?,?,?)',
-            randomUUID(),
-            id,
-            extruder,
-            `AMS lite · ${i}`,
-            'ams_lite',
+            "UPDATE printer SET connection='cloud',account_phone=? WHERE id=?",
+            accountPhone,
+            existing.id,
           );
-        this.db.run(
-          'INSERT INTO printer_slot VALUES(?,?,?,?,?)',
-          randomUUID(),
-          id,
-          extruder,
-          '外置料卷',
-          'external',
-        );
-      } else if (input.model === 'X2D') {
-        for (const name of ['左主喷嘴 · 直驱', '右辅助喷嘴 · 远程挤出'])
-          this.db.run('INSERT INTO printer_extruder VALUES(?,?,?,0)', randomUUID(), id, name);
+          updated++;
+        } else {
+          const id = randomUUID();
+          this.db.run(
+            'INSERT INTO printer(id,name,model,serial,connection,account_phone) VALUES(?,?,?,?,?,?)',
+            id,
+            cloudName,
+            model,
+            serial,
+            'cloud',
+            accountPhone,
+          );
+          this.createDefaultPrinterTopology(id, model);
+          added++;
+        }
       }
-      return required(this.printers().find((p) => p.id === id));
+      return { added, updated, total: serials.length, serials };
     });
   }
   editPrinter(id: string, raw: unknown) {
