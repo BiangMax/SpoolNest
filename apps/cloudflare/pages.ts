@@ -6,8 +6,8 @@ type PagesEnvironment = {
 export default {
   async fetch(request: Request, env: PagesEnvironment): Promise<Response> {
     const url = new URL(request.url);
-    if (url.hostname !== 'spoolnest-studio.pages.dev') {
-      return new Response('请使用 spoolnest-studio.pages.dev', { status: 404 });
+    if (url.hostname !== 'spoolnest.pages.dev') {
+      return new Response('请使用 spoolnest.pages.dev', { status: 404 });
     }
     if (url.pathname.startsWith('/api/')) {
       if (!env.BACKEND) {
