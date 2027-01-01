@@ -51,8 +51,14 @@ it('exports a portable SQLite backup from the Durable Object storage adapter', (
     });
     expect(db.one('SELECT remaining_mg FROM spool')).toEqual({ remaining_mg: 800000 });
     expect(db.one('SELECT COUNT(*) AS n FROM inventory_transaction')).toEqual({ n: 1 });
+    // 存储边界契约：字符串绑定值中的 NUL 会被剥除（node:sqlite / DO SQL 读取 TEXT
+    // 时都会在第一个 NUL 处截断），确保备份 SQL 文本可移植、各平台行为一致。
     const notes = '备注\0打印';
+    const stored = '备注打印';
     db.run('UPDATE spool SET notes=?', notes);
+    expect(db.one('SELECT hex(notes) AS notes FROM spool')).toEqual({
+      notes: Buffer.from(stored).toString('hex').toUpperCase(),
+    });
     const snapshot = db.backup().toString();
     const before = db.fingerprint();
     expect(db.verify(snapshot).counts).toEqual({ spools: 1, jobs: 0, transactions: 1 });
@@ -79,7 +85,7 @@ it('exports a portable SQLite backup from the Durable Object storage adapter', (
       });
       expect(restored.prepare('SELECT hex(notes) AS notes, remaining_mg FROM spool').get()).toEqual(
         {
-          notes: Buffer.from(notes).toString('hex').toUpperCase(),
+          notes: Buffer.from(stored).toString('hex').toUpperCase(),
           remaining_mg: 800000,
         },
       );

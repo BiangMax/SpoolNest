@@ -14,6 +14,12 @@ export const SCHEMA_VERSION = migrations.length;
 
 export type SqlValue = string | number | null | Uint8Array;
 
+// node:sqlite 与 DO SQL 读取 TEXT 时都会在第一个 NUL 处截断；为让备份 SQL 文本
+// （单引号字面量）保持可移植、且各存储后端行为一致，字符串绑定值统一剥除 NUL。
+export function sanitizeSqlArgs(args: readonly SqlValue[]): SqlValue[] {
+  return args.map((arg) => (typeof arg === 'string' ? arg.replaceAll('\0', '') : arg));
+}
+
 export interface WorkspaceStorage {
   all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T[];
   one<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T | undefined;

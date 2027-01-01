@@ -5,6 +5,7 @@ import { backupTables, seededTables, identifier, readBackup, backupLimit } from 
 import {
   migrations,
   migrateStorage,
+  sanitizeSqlArgs,
   type SqlValue,
   type WorkspaceStorage,
 } from '../server/src/storage';
@@ -38,7 +39,7 @@ export class DurableDatabase implements WorkspaceStorage {
   }
 
   all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T[] {
-    return this.storage.sql.exec(sql, ...args).toArray() as T[];
+    return this.storage.sql.exec(sql, ...sanitizeSqlArgs(args)).toArray() as T[];
   }
 
   one<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T | undefined {
@@ -46,7 +47,7 @@ export class DurableDatabase implements WorkspaceStorage {
   }
 
   run(sql: string, ...args: SqlValue[]) {
-    this.storage.sql.exec(sql, ...args).toArray();
+    this.storage.sql.exec(sql, ...sanitizeSqlArgs(args)).toArray();
   }
 
   transaction<T>(fn: () => T): T {

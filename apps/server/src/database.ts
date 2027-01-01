@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { migrateStorage, type SqlValue, type WorkspaceStorage } from './storage';
+import { migrateStorage, sanitizeSqlArgs, type SqlValue, type WorkspaceStorage } from './storage';
 export { SCHEMA_VERSION } from './storage';
 
 export class Database implements WorkspaceStorage {
@@ -22,13 +22,13 @@ export class Database implements WorkspaceStorage {
     }
   }
   all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T[] {
-    return this.raw.prepare(sql).all(...args) as T[];
+    return this.raw.prepare(sql).all(...sanitizeSqlArgs(args)) as T[];
   }
   one<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T | undefined {
-    return this.raw.prepare(sql).get(...args) as T | undefined;
+    return this.raw.prepare(sql).get(...sanitizeSqlArgs(args)) as T | undefined;
   }
   run(sql: string, ...args: SqlValue[]) {
-    return this.raw.prepare(sql).run(...args);
+    return this.raw.prepare(sql).run(...sanitizeSqlArgs(args));
   }
   transaction<T>(fn: () => T): T {
     this.raw.exec('BEGIN IMMEDIATE');
