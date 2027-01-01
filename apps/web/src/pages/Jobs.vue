@@ -248,7 +248,7 @@ function detail(j: Job) {
         :class="{ active: review === 'ignored' }"
         @click="review = 'ignored'"
       >
-        已忽略
+        已跳过
       </button>
     </div>
     <FilterToolbar :active="activeFilters">
@@ -519,7 +519,7 @@ function detail(j: Job) {
             })
           "
         >
-          {{ details.reviewStatus === 'ignored' ? '恢复为待核对' : '忽略此任务' }}
+          {{ details.reviewStatus === 'ignored' ? '恢复为待核对' : '跳过此任务' }}
         </button>
       </div>
       <div class="form-section-title">再次使用这个切片</div>

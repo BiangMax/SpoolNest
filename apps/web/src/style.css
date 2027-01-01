@@ -5071,3 +5071,22 @@ table,
   margin: 20px 0 0;
   text-align: left;
 }
+
+/* Skip task from review drawer */
+.review-skip-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-right: auto;
+}
+.review-skip-hint {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+@media (max-width: 760px) {
+  .review-skip-group {
+    flex-basis: 100%;
+  }
+}

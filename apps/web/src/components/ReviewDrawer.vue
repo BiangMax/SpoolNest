@@ -11,6 +11,7 @@ import {
   Printer,
   Clock3,
   ShieldCheck,
+  SkipForward,
 } from 'lucide-vue-next';
 import {
   SelectRoot,
@@ -40,6 +41,7 @@ const store = useWorkspace(),
   notes = ref(''),
   error = ref(''),
   saving = ref(false),
+  skipping = ref(false),
   ackIncomplete = ref(false),
   ackFailure = ref(false),
   requestId = ref('');
@@ -51,6 +53,7 @@ watch(
     if (!j) return;
     error.value = '';
     notes.value = '';
+    skipping.value = false;
     ackFailure.value = false;
     ackIncomplete.value = false;
     requestId.value = crypto.randomUUID();
@@ -144,8 +147,26 @@ const invalid = computed(
     (job.value?.printStatus !== 'completed' && !ackFailure.value) ||
     job.value?.printStatus === 'printing',
 );
+async function skip() {
+  if (!job.value || saving.value || skipping.value) return;
+  skipping.value = true;
+  error.value = '';
+  try {
+    await store.mutate(
+      `/jobs/${job.value.id}`,
+      { expectedVersion: job.value.version, reviewStatus: 'ignored' },
+      'PATCH',
+      '已跳过此任务，不再计入待核对',
+    );
+    store.reviewJob = null;
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    skipping.value = false;
+  }
+}
 async function submit() {
-  if (!job.value || invalid.value) return;
+  if (!job.value || invalid.value || skipping.value) return;
   saving.value = true;
   error.value = '';
   try {
@@ -185,7 +206,7 @@ async function submit() {
     wide
     @update:open="
       (v) => {
-        if (!v && !saving) store.reviewJob = null;
+        if (!v && !saving && !skipping) store.reviewJob = null;
       }
     "
     ><template v-if="job"
@@ -388,8 +409,15 @@ async function submit() {
         <ShieldCheck :size="14" />确认后会生成可追溯的库存流水，你可以随时更正或撤销。
       </p></template
     ><template #footer
-      ><button class="button" :disabled="saving" @click="store.reviewJob = null">取消</button
-      ><button class="button primary" :disabled="invalid || saving" @click="submit">
+      ><div v-if="!correcting" class="review-skip-group">
+        <span class="review-skip-hint">已完成人工核对可跳过</span
+        ><button class="button" :disabled="saving || skipping" @click="skip">
+          <SkipForward :size="15" />{{ skipping ? '正在跳过…' : '跳过此任务' }}
+        </button>
+      </div>
+      <button class="button" :disabled="saving || skipping" @click="store.reviewJob = null">
+        取消</button
+      ><button class="button primary" :disabled="invalid || saving || skipping" @click="submit">
         <Check :size="16" />{{ saving ? '正在保存…' : correcting ? '确认更正' : '确认扣减' }}
       </button></template
     ></Modal

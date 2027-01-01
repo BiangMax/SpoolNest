@@ -95,7 +95,7 @@ export const printLabels: Record<string, string> = {
 export const reviewLabels: Record<string, string> = {
   pending: '待核对',
   reviewed: '已核对',
-  ignored: '已忽略',
+  ignored: '已跳过',
   awaiting_data: '待获取数据',
   error: '存在异常',
 };
