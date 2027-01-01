@@ -1075,6 +1075,27 @@ code {
 .review-spool-options .color-filter-option {
   font-size: 11px;
 }
+.review-spool-options .color-filter-option .color-filter-check {
+  flex: none;
+  margin-left: 8px;
+}
+.review-spool-option-id {
+  display: none;
+  flex: none;
+  max-width: 52%;
+  margin-left: auto;
+  padding-left: 10px;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.review-spool-options .color-filter-option[data-highlighted] .review-spool-option-id {
+  display: inline-block;
+}
 .toolbar input[type='date'] {
   width: 125px;
 }

@@ -109,7 +109,7 @@ function chosenSpool(spoolId: string) {
   return store.spools.find((s) => s.id === spoolId) || null;
 }
 function spoolOptionLabel(s: Spool) {
-  return `${s.product.brand} · ${s.product.material} · ${s.product.colorName || s.product.colorHex} · #${shortId(s.id)} · ${grams(s.remainingMg)}g · ${s.location || '位置未填'}${s.installed.length ? ' · 已安装' : ''}`;
+  return `${s.product.brand} · ${s.product.material} · ${s.product.colorName || s.product.colorHex} · ${grams(s.remainingMg)}g${s.installed.length ? ' · 已安装' : ''}`;
 }
 const previews = computed(() => {
   const amounts = new Map<string, { restore: number; deduct: number }>();
@@ -313,6 +313,9 @@ async function submit() {
                       <SelectItemText class="review-spool-option-text">{{
                         spoolOptionLabel(s)
                       }}</SelectItemText>
+                      <span class="review-spool-option-id" :title="`唯一编号：${s.id}`"
+                        >唯一编号：{{ s.id }}</span
+                      >
                       <SelectItemIndicator class="color-filter-check"
                         ><Check :size="14"
                       /></SelectItemIndicator>
