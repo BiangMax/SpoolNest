@@ -59,10 +59,17 @@ export const useWorkspace = defineStore('workspace', () => {
         duplicates: number;
         archived?: number;
         archiveDuplicates?: number;
+        archiveUpgraded?: number;
       }>('/sync', json('POST', { resume }));
       await load();
       const archive = result.archived !== undefined ? `，归档新增 ${result.archived} 条` : '';
-      toast(`同步完成 · 新增 ${result.created} 条，已存在 ${result.duplicates} 条${archive}`);
+      const upgraded =
+        result.archiveUpgraded !== undefined && result.archiveUpgraded > 0
+          ? `，归档升级 ${result.archiveUpgraded} 条`
+          : '';
+      toast(
+        `同步完成 · 新增 ${result.created} 条，已存在 ${result.duplicates} 条${archive}${upgraded}`,
+      );
     } catch (e) {
       await load();
       toast((e as Error).message);

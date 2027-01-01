@@ -296,3 +296,93 @@ it('启动时为已有云端任务补齐归档并保留可追溯的合成原始�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('同步把合成补档升级为真实原始数据；真实归档保持只追加不覆盖', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'spoolnest-archive-upgrade-'));
+  const databasePath = join(dir, 'workspace.db');
+  try {
+    const instance = createApp({
+      databasePath,
+      serveStatic: false,
+      experimental: true,
+      bambuToken: 'fixture',
+    });
+    try {
+      // 老任务先于归档功能同步：启动补偿生成合成占位档案。
+      instance.store.addJob(
+        {
+          name: '老任务占位名',
+          printStatus: 'completed',
+          durationSeconds: 600,
+          totalMg: 30000,
+          materials: [{ material: 'PLA', suggestedMg: 30000, source: 'cloud_report' }],
+        },
+        'bambu_cloud',
+        '900',
+        'serial-x2d',
+      );
+      expect(instance.store.backfillArchiveFromJobs()).toBe(1);
+      const before = (await instance.app.inject('/api/archive')).json();
+      expect(before.items[0].taskName).toBe('老任务占位名');
+      expect(before.items[0].projectTitle).toBeNull();
+      const beforeId = before.items[0].id;
+
+      expect(
+        (
+          await instance.app.inject({
+            method: 'POST',
+            url: '/api/integration/enable',
+            payload: ack,
+          })
+        ).statusCode,
+      ).toBe(200);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({ hits: [cloudHit(900, { title: '真实任务名' })], total: 1 }),
+        ),
+      );
+      const sync = await instance.app.inject({ method: 'POST', url: '/api/sync', payload: {} });
+      expect(sync.statusCode).toBe(200);
+      expect(sync.json()).toMatchObject({
+        created: 0,
+        duplicates: 1,
+        archived: 0,
+        archiveDuplicates: 0,
+        archiveUpgraded: 1,
+      });
+      // 记录 id 保持不变，原始数据被真实云端数据替换，项目名称可用。
+      const after = (await instance.app.inject('/api/archive')).json();
+      expect(after.total).toBe(1);
+      expect(after.items[0]).toMatchObject({
+        id: beforeId,
+        taskName: '真实任务名',
+        projectTitle: '极简Xbox手柄支架',
+      });
+      const detail = (await instance.app.inject('/api/archive/' + beforeId)).json();
+      expect(detail.raw).toMatchObject({ title: '真实任务名', synDesignTitle: '极简Xbox手柄支架' });
+      expect(detail.raw).not.toMatchObject({ backfilledFromExistingJob: true });
+
+      // 真实归档不受后续同步影响：云端标题再变也不覆盖。
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({ hits: [cloudHit(900, { title: '被修改的标题' })], total: 1 }),
+        ),
+      );
+      const resync = await instance.app.inject({ method: 'POST', url: '/api/sync', payload: {} });
+      expect(resync.statusCode).toBe(200);
+      expect(resync.json()).toMatchObject({
+        archived: 0,
+        archiveDuplicates: 1,
+        archiveUpgraded: 0,
+      });
+      const unchanged = (await instance.app.inject('/api/archive')).json();
+      expect(unchanged.items[0]).toMatchObject({ id: beforeId, taskName: '真实任务名' });
+    } finally {
+      await instance.app.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

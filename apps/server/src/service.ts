@@ -50,6 +50,17 @@ function safeJsonParse(value: string, fallback: unknown) {
     return fallback;
   }
 }
+// 启动补偿为老任务生成的合成归档带有该标记；它们只是占位数据，
+// 允许在同步遇到同一条云端任务时被真实原始数据原地升级。
+function isSyntheticArchive(rawJson: string | null | undefined): boolean {
+  const raw = safeJsonParse(rawJson ?? '', null);
+  return (
+    !!raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).backfilledFromExistingJob === true
+  );
+}
 function archiveFromRow(row: any): PrintArchiveRecord {
   const materials = safeJsonParse(row.materials_json, []);
   return {
@@ -943,16 +954,41 @@ export class Store {
   archiveCloudRecords(records: CloudArchiveRecord[]) {
     let archived = 0;
     let duplicates = 0;
-    if (!records.length) return { archived, duplicates };
+    let upgraded = 0;
+    if (!records.length) return { archived, duplicates, upgraded };
     this.db.transaction(() => {
       for (const record of records) {
-        const exists = this.db.one<{ id: string }>(
-          'SELECT id FROM print_archive WHERE source=? AND record_key=?',
+        const exists = this.db.one<{ id: string; raw_json: string }>(
+          'SELECT id,raw_json FROM print_archive WHERE source=? AND record_key=?',
           'bambu_cloud',
           record.recordKey,
         );
         if (exists) {
-          duplicates++;
+          // 真实归档保持「只追加、不覆盖」；仅合成补档可被云端真实原始数据原地升级，
+          // 记录 id 不变（详情链接保持有效），避免启动补偿把旧任务永远锁在占位数据里。
+          if (!isSyntheticArchive(exists.raw_json)) {
+            duplicates++;
+            continue;
+          }
+          this.db.run(
+            'UPDATE print_archive SET external_id=?,external_device_id=?,device_model=?,device_name=?,task_name=?,print_status=?,started_at=?,finished_at=?,duration_seconds=?,total_mg=?,materials_json=?,thumbnail=?,raw_json=?,fetched_at=? WHERE id=?',
+            record.externalId,
+            record.externalDeviceId,
+            record.deviceModel,
+            record.deviceName,
+            record.taskName,
+            record.printStatus,
+            record.startedAt,
+            record.finishedAt,
+            record.durationSeconds,
+            record.totalMg,
+            JSON.stringify(record.materials ?? []),
+            record.thumbnail,
+            JSON.stringify(record.raw ?? null),
+            now(),
+            exists.id,
+          );
+          upgraded++;
           continue;
         }
         this.db.run(
@@ -978,7 +1014,7 @@ export class Store {
         archived++;
       }
     });
-    return { archived, duplicates };
+    return { archived, duplicates, upgraded };
   }
   backfillArchiveFromJobs() {
     const rows = this.db.all<any>(

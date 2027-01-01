@@ -693,7 +693,8 @@ export function createStorageApp<T extends WorkspaceStorage>(
     let created = 0,
       duplicates = 0,
       archived = 0,
-      archiveDuplicates = 0;
+      archiveDuplicates = 0,
+      archiveUpgraded = 0;
     const warnings: string[] = [];
     async function historyPage(pageOffset: number) {
       let lastError: unknown;
@@ -727,6 +728,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
           const archivedPage = store.archiveCloudRecords(result.records);
           archived += archivedPage.archived;
           archiveDuplicates += archivedPage.duplicates;
+          archiveUpgraded += archivedPage.upgraded;
         }
         for (const job of result.jobs) {
           const printer = store.resolveCloudJobPrinter(
@@ -764,7 +766,15 @@ export function createStorageApp<T extends WorkspaceStorage>(
         new Date().toISOString(),
         warnings.length ? warnings.join('；') : null,
       );
-      return { created, duplicates, archived, archiveDuplicates, warnings, state: syncState() };
+      return {
+        created,
+        duplicates,
+        archived,
+        archiveDuplicates,
+        archiveUpgraded,
+        warnings,
+        state: syncState(),
+      };
     } catch (e) {
       const message = (e as Error).message;
       const safe = message.includes('认证')
