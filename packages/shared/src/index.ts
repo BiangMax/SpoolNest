@@ -92,6 +92,23 @@ export const printLabels: Record<string, string> = {
   cancelled: '已取消',
   unknown: '未知',
 };
+// 从拓竹云端原始任务数据中提取所属打印项目名称（仅用于展示，不改动任何存储数据）。
+// synDesignTitle 为设计/项目名（如「极简Xbox手柄支架」），designTitle 作为回退来源。
+export function projectTitleFromRaw(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const probe = raw as Record<string, unknown>;
+  for (const key of ['synDesignTitle', 'designTitle']) {
+    const value = probe[key];
+    if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 300);
+  }
+  return null;
+}
+// 统一展示格式：模型名称 [项目名称]。已带相同后缀时不重复追加。
+export function formatJobDisplayName(name: string, projectTitle?: string | null): string {
+  const title = typeof projectTitle === 'string' ? projectTitle.trim() : '';
+  if (!title || name.includes(`[${title}]`)) return name;
+  return `${name} [${title}]`;
+}
 export const reviewLabels: Record<string, string> = {
   pending: '待核对',
   reviewed: '已核对',
@@ -143,6 +160,7 @@ export type PrintArchiveRecord = {
   deviceModel: string | null;
   deviceName: string | null;
   taskName: string;
+  projectTitle: string | null;
   printStatus: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -175,6 +193,7 @@ export type Job = Omit<z.infer<typeof jobSchema>, 'materials'> & {
   materials: Material[];
   reviews: Review[];
   printerName: string | null;
+  projectTitle: string | null;
   slotSnapshot: SlotBinding[];
   thumbnail: string | null;
 };
@@ -222,6 +241,7 @@ export type Transaction = {
   printerName: string | null;
   costCents: number | null;
   jobName: string | null;
+  jobProjectTitle: string | null;
 };
 export type SyncState = {
   status: string;

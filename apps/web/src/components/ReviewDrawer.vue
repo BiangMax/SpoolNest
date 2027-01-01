@@ -27,7 +27,12 @@ import Modal from './Modal.vue';
 import ColorSwatch from './ColorSwatch.vue';
 import { useWorkspace } from '../lib/store';
 import { grams, date, shortId } from '../lib/format';
-import { printLabels, sourceLabels, type Spool } from '../../../../packages/shared/src';
+import {
+  printLabels,
+  sourceLabels,
+  formatJobDisplayName,
+  type Spool,
+} from '../../../../packages/shared/src';
 const store = useWorkspace(),
   rows = ref<
     {
@@ -214,7 +219,9 @@ async function submit() {
         <div class="review-job-symbol"><Printer :size="27" /></div>
         <div>
           <span class="eyebrow">PRINT REVIEW · {{ shortId(job.id) }}</span>
-          <h2>{{ job.name }}</h2>
+          <h2 :title="formatJobDisplayName(job.name, job.projectTitle)">
+            {{ formatJobDisplayName(job.name, job.projectTitle) }}
+          </h2>
           <div class="inline-meta">
             <span>{{ job.printerName || '未关联打印机' }}</span><span>{{
               date(job.startedAt)

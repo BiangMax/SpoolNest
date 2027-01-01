@@ -19,6 +19,7 @@ import { useWorkspace } from '../lib/store';
 import { printerModelImage } from '../lib/printer-images';
 import { weight, grams, date, dayKey } from '../lib/format';
 import { printLabels } from '../../../../packages/shared/src';
+import JobName from '../components/JobName.vue';
 import PageHeading from '../components/PageHeading.vue';
 import ModelThumbnail from '../components/ModelThumbnail.vue';
 import MetricCard from '../components/MetricCard.vue';
@@ -140,7 +141,7 @@ const greeting = computed(() =>
           <div v-for="j in pending.slice(0, 4)" :key="j.id" class="pending-row">
             <ModelThumbnail :job="j" />
             <div class="grow">
-              <strong>{{ j.name }}</strong><small
+              <JobName :name="j.name" :project-title="j.projectTitle" /><small
                 >{{ j.printerName || '设备未关联' }} <span>·</span>
                 {{ date(j.startedAt, store.data?.settings.timezone) }}</small
               >
@@ -194,7 +195,7 @@ const greeting = computed(() =>
             <tbody>
               <tr v-for="j in store.jobs.slice(0, 5)" :key="j.id">
                 <td>
-                  <strong>{{ j.name }}</strong><small>{{
+                  <JobName :name="j.name" :project-title="j.projectTitle" /><small>{{
                     date(j.startedAt, store.data?.settings.timezone)
                   }}</small>
                 </td>

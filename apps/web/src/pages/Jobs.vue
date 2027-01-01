@@ -15,6 +15,7 @@ import {
   Info,
 } from 'lucide-vue-next';
 import ModelThumbnail from '../components/ModelThumbnail.vue';
+import JobName from '../components/JobName.vue';
 import MetricCard from '../components/MetricCard.vue';
 import FilterToolbar from '../components/FilterToolbar.vue';
 import PageHeading from '../components/PageHeading.vue';
@@ -22,7 +23,13 @@ import { useWorkspace } from '../lib/store';
 import { filterChip, useViewPreference } from '../lib/view-preferences';
 import { date, grams, shortId, dayKey } from '../lib/format';
 import { api } from '../lib/api';
-import { printLabels, reviewLabels, sourceLabels, type Job } from '../../../../packages/shared/src';
+import {
+  printLabels,
+  reviewLabels,
+  sourceLabels,
+  formatJobDisplayName,
+  type Job,
+} from '../../../../packages/shared/src';
 import JobForm from '../components/JobForm.vue';
 import Modal from '../components/Modal.vue';
 import EmptyState from '../components/EmptyState.vue';
@@ -101,7 +108,7 @@ const filtered = computed(() =>
         (j.startedAt && dayKey(j.startedAt, store.data?.settings.timezone) >= from.value)) &&
       (!to.value ||
         (j.startedAt && dayKey(j.startedAt, store.data?.settings.timezone) <= to.value)) &&
-      `${j.name} ${j.printerName || ''} ${j.externalDeviceModel || ''}`
+      `${j.name} ${j.projectTitle || ''} ${j.printerName || ''} ${j.externalDeviceModel || ''}`
         .toLowerCase()
         .includes(search.value.toLowerCase()),
   ),
@@ -304,7 +311,7 @@ function detail(j: Job) {
               <button class="job-name-button" @click="detail(j)">
                 <ModelThumbnail :job="j" />
                 <div>
-                  <strong>{{ j.name }}</strong><small
+                  <JobName :name="j.name" :project-title="j.projectTitle" /><small
                     >{{ sourceLabels[j.source] || j.source }}
                     <span v-if="j.incomplete" class="warning-text"> · 数据不完整</span></small
                   >
@@ -457,7 +464,9 @@ function detail(j: Job) {
         if (!v) undoJob = null;
       }
     "
-    ><p>{{ undoJob?.name }}</p>
+    ><p :title="formatJobDisplayName(undoJob?.name || '', undoJob?.projectTitle)">
+      {{ formatJobDisplayName(undoJob?.name || '', undoJob?.projectTitle) }}
+    </p>
     <p class="muted">任务会回到待核对状态，历史记录会完整保留。</p>
     <div v-if="error" class="error-banner">{{ error }}</div>
     <template #footer
@@ -477,7 +486,9 @@ function detail(j: Job) {
       }
     "
     ><template v-if="details"
-      ><h2>{{ details.name }}</h2>
+      ><h2 :title="formatJobDisplayName(details.name, details.projectTitle)">
+        {{ formatJobDisplayName(details.name, details.projectTitle) }}
+      </h2>
       <p class="muted">
         {{ details.printerName || '设备未关联'
         }}<template v-if="details.printerMatchStatus !== 'matched'">

@@ -1542,15 +1542,28 @@ tbody tr:hover {
   gap: 12px;
   text-align: left;
   padding: 0;
-  max-width: 310px;
+}
+.job-name-button > div {
+  min-width: 0;
+}
+/* 任务名展示：文件名一行、项目名独立成行，均自动换行、完整显示不截断；
+   overflow-wrap: anywhere 保证长英文名 / 特殊字符也能安全断行，不撑破表格。
+   悬浮时由 .job-name 的 title 显示完整「模型名称 [项目名称]」。 */
+.job-name {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .job-name-button strong {
-  font-size: 12px;
+  font-size: 13px;
+}
+.job-project-suffix {
   display: block;
-  max-width: 210px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-top: 2px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .row-actions {
   display: flex;
@@ -3461,13 +3474,8 @@ table,
     color: var(--muted);
     margin-bottom: 3px;
   }
-  .job-name-button,
-  .job-name-button strong {
+  .job-name-button {
     max-width: 100%;
-  }
-  .job-name-button strong {
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   .row-actions {
     justify-content: flex-start;
@@ -4948,9 +4956,6 @@ table,
 }
 .archive-table td {
   vertical-align: middle;
-}
-.archive-name strong {
-  max-width: 240px;
 }
 .archive-loading {
   display: flex;

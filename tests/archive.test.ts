@@ -17,6 +17,7 @@ const cloudHit = (id: number, overrides: Record<string, unknown> = {}) => ({
   deviceModel: 'X2D',
   deviceName: 'Bambu Lab X2D',
   title: `归档任务 ${id}`,
+  synDesignTitle: '极简Xbox手柄支架',
   status: 2,
   weight: 55,
   costTime: 3600,
@@ -88,6 +89,7 @@ it('云端同步立即归档全部原始记录：去重、不覆盖，并支持�
       const archived = list.items.find((item: any) => item.externalId === '101');
       expect(archived).toMatchObject({
         taskName: '归档任务 101',
+        projectTitle: '极简Xbox手柄支架',
         printStatus: 'completed',
         externalDeviceId: 'serial-x2d',
         deviceModel: 'X2D',
@@ -112,10 +114,19 @@ it('云端同步立即归档全部原始记录：去重、不覆盖，并支持�
         externalDeviceId: '',
         printStatus: 'cancelled',
         totalMg: 12500,
+        projectTitle: null,
         materials: [{ material: 'ABS', colorHex: '#0000FF', suggestedMg: 12500 }],
       });
       const detail = (await first.app.inject('/api/archive/' + archived.id)).json();
       expect(detail.raw).toEqual(original[0]);
+      expect(detail.projectTitle).toBe('极简Xbox手柄支架');
+      // 任务列表同样附带展示用项目名称，原始任务名不变。
+      const jobs = (await first.app.inject('/api/jobs')).json();
+      const cloudJob = jobs.find((item: any) => item.externalId === '101');
+      expect(cloudJob).toMatchObject({
+        name: '归档任务 101',
+        projectTitle: '极简Xbox手柄支架',
+      });
 
       expect(
         (await first.app.inject('/api/archive?q=' + encodeURIComponent('PETG'))).json().total,

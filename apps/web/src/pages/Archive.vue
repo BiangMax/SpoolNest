@@ -4,6 +4,7 @@ import { Archive, RefreshCw, Search, CircleAlert, Clock3 } from 'lucide-vue-next
 import PageHeading from '../components/PageHeading.vue';
 import FilterToolbar from '../components/FilterToolbar.vue';
 import Modal from '../components/Modal.vue';
+import JobName from '../components/JobName.vue';
 import EmptyState from '../components/EmptyState.vue';
 import { useWorkspace } from '../lib/store';
 import { api } from '../lib/api';
@@ -11,6 +12,7 @@ import { date, grams } from '../lib/format';
 import {
   printLabels,
   sourceLabels,
+  formatJobDisplayName,
   type PrintArchiveDetail,
   type PrintArchivePage,
   type PrintArchiveRecord,
@@ -239,7 +241,7 @@ function deviceMeta(record: PrintArchiveRecord) {
             <td data-label="打印任务">
               <button class="job-name-button archive-name" @click="openDetail(record)">
                 <div>
-                  <strong>{{ record.taskName }}</strong>
+                  <JobName :name="record.taskName" :project-title="record.projectTitle" />
                   <small
                     >{{ sourceLabels[record.source] || record.source
                     }}<template v-if="record.externalId">
@@ -341,7 +343,9 @@ function deviceMeta(record: PrintArchiveRecord) {
     "
   >
     <template v-if="detail">
-      <h2>{{ detail.taskName }}</h2>
+      <h2 :title="formatJobDisplayName(detail.taskName, detail.projectTitle)">
+        {{ formatJobDisplayName(detail.taskName, detail.projectTitle) }}
+      </h2>
       <p class="muted">
         {{ deviceLabel(detail) }} · {{ printLabels[detail.printStatus] || detail.printStatus }}
       </p>

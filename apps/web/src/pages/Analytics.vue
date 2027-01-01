@@ -8,6 +8,7 @@ import { useWorkspace } from '../lib/store';
 import { useViewPreference } from '../lib/view-preferences';
 import { grams, weight, money, dayKey, date, shortId } from '../lib/format';
 import { type Transaction, transactionLabels } from '../../../../packages/shared/src';
+import JobName from '../components/JobName.vue';
 import EmptyState from '../components/EmptyState.vue';
 const store = useWorkspace(),
   dimension = useViewPreference(
@@ -187,7 +188,7 @@ const jobCosts = computed(() => {
         <tbody>
           <tr v-for="j in jobCosts" :key="j.job.id">
             <td>
-              <strong>{{ j.job.name }}</strong><small>{{
+              <JobName :name="j.job.name" :project-title="j.job.projectTitle" /><small>{{
                 date(j.job.startedAt, store.data?.settings.timezone)
               }}</small>
             </td>

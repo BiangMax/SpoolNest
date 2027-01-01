@@ -29,6 +29,7 @@ import {
   transactionLabels,
   spoolChangeActionLabels,
   spoolChangeSourceLabels,
+  formatJobDisplayName,
 } from '../../../../packages/shared/src';
 import { formatSpoolFieldValue, spoolFieldLabel } from '../lib/spool-change';
 import SpoolForm from '../components/SpoolForm.vue';
@@ -564,7 +565,9 @@ async function exportCsv() {
         >
           <div>
             <strong>{{ transactionLabels[t.kind] }}</strong><small
-              >{{ date(t.createdAt) }} · {{ t.jobName || t.notes }}</small
+              :title="t.jobName ? formatJobDisplayName(t.jobName, t.jobProjectTitle) : t.notes"
+              >{{ date(t.createdAt) }} ·
+              {{ t.jobName ? formatJobDisplayName(t.jobName, t.jobProjectTitle) : t.notes }}</small
             >
           </div>
           <div>

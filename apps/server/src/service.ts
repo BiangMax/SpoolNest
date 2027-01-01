@@ -25,6 +25,7 @@ import {
   type PrintArchiveRecord,
   type PrintArchiveDetail,
   type PrintArchivePage,
+  projectTitleFromRaw,
   spoolFieldLabels,
   type SpoolChangeEntry,
   type SpoolBackupSummary,
@@ -59,6 +60,8 @@ function archiveFromRow(row: any): PrintArchiveRecord {
     deviceModel: row.device_model ?? null,
     deviceName: row.device_name ?? null,
     taskName: row.task_name ?? '',
+    // 项目名称只用于展示（模型名称 [项目名称]），原始数据与 task_name 保持不变。
+    projectTitle: projectTitleFromRaw(safeJsonParse(row.raw_json, null)),
     printStatus: row.print_status ?? 'unknown',
     startedAt: row.started_at ?? null,
     finishedAt: row.finished_at ?? null,
@@ -795,33 +798,39 @@ export class Store {
     };
     return this.db
       .all<any>(
-        'SELECT j.*,p.name AS printer_name FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC',
+        // 展示用的项目名称来自归档原始数据；external_id 上有索引，代价是一次索引查找。
+        "SELECT j.*,p.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id LIMIT 1) AS archive_raw_json FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC",
       )
-      .map((row) => ({
-        ...camel(row),
-        externalDeviceModel: row.external_device_model ?? null,
-        printerMatchStatus: matchStatus(row),
-        incomplete: !!row.incomplete,
-        slotSnapshot: JSON.parse(row.slot_snapshot),
-        materials: this.db
-          .all<any>('SELECT * FROM print_job_material WHERE job_id=? ORDER BY rowid', row.id)
-          .map(camel),
-        reviews: this.db
-          .all<any>('SELECT * FROM job_review WHERE job_id=? ORDER BY rowid', row.id)
-          .map((r) => ({
-            id: r.id,
-            jobId: r.job_id,
-            kind: r.kind,
-            createdAt: r.created_at,
-            notes: r.notes,
-            allocations: this.db
-              .all<any>(
-                'SELECT material_id,spool_id,amount_mg,source FROM review_allocation WHERE review_id=? ORDER BY rowid',
-                r.id,
-              )
-              .map(camel),
-          })),
-      }));
+      .map((row: any) => {
+        const { archive_raw_json: archiveRawJson, ...jobRow } = row;
+        return {
+          ...camel(jobRow),
+          // 项目名称只用于展示（模型名称 [项目名称]），原始任务名保持不变。
+          projectTitle: projectTitleFromRaw(safeJsonParse(archiveRawJson ?? '', null)),
+          externalDeviceModel: row.external_device_model ?? null,
+          printerMatchStatus: matchStatus(row),
+          incomplete: !!row.incomplete,
+          slotSnapshot: JSON.parse(row.slot_snapshot),
+          materials: this.db
+            .all<any>('SELECT * FROM print_job_material WHERE job_id=? ORDER BY rowid', row.id)
+            .map(camel),
+          reviews: this.db
+            .all<any>('SELECT * FROM job_review WHERE job_id=? ORDER BY rowid', row.id)
+            .map((r) => ({
+              id: r.id,
+              jobId: r.job_id,
+              kind: r.kind,
+              createdAt: r.created_at,
+              notes: r.notes,
+              allocations: this.db
+                .all<any>(
+                  'SELECT material_id,spool_id,amount_mg,source FROM review_allocation WHERE review_id=? ORDER BY rowid',
+                  r.id,
+                )
+                .map(camel),
+            })),
+        };
+      });
   }
   job(id: string) {
     return required(
@@ -2035,9 +2044,16 @@ export class Store {
   transactions(): Transaction[] {
     return this.db
       .all<any>(
-        'SELECT t.*,p.name AS product_name,p.brand,p.material,p.color_hex,j.name AS job_name,pr.name AS printer_name FROM inventory_transaction t JOIN spool s ON s.id=t.spool_id JOIN filament_product p ON p.id=t.product_id LEFT JOIN print_job j ON j.id=t.job_id LEFT JOIN printer pr ON pr.id=j.printer_id ORDER BY t.rowid DESC',
+        // jobProjectTitle 仅用于展示（模型名称 [项目名称]），jobName 保持原始任务名。
+        "SELECT t.*,p.name AS product_name,p.brand,p.material,p.color_hex,j.name AS job_name,pr.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id LIMIT 1) AS archive_raw_json FROM inventory_transaction t JOIN spool s ON s.id=t.spool_id JOIN filament_product p ON p.id=t.product_id LEFT JOIN print_job j ON j.id=t.job_id LEFT JOIN printer pr ON pr.id=j.printer_id ORDER BY t.rowid DESC",
       )
-      .map(camel);
+      .map((row: any) => {
+        const { archive_raw_json: archiveRawJson, ...transactionRow } = row;
+        return {
+          ...camel(transactionRow),
+          jobProjectTitle: projectTitleFromRaw(safeJsonParse(archiveRawJson ?? '', null)),
+        };
+      });
   }
   preferences() {
     return JSON.parse(
