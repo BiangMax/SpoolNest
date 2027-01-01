@@ -207,7 +207,7 @@ function deviceMeta(record: PrintArchiveRecord) {
         <div class="search-field">
           <Search :size="16" /><input
             v-model="search"
-            placeholder="搜索任务名称、设备、型号、序列号或耗材…"
+            placeholder="搜索任务名称、项目名称、设备、型号、序列号或耗材…"
             aria-label="搜索历史归档"
           />
         </div>

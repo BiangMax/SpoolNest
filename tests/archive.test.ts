@@ -38,6 +38,7 @@ it('云端同步立即归档全部原始记录：去重、不覆盖，并支持�
       deviceModel: 'A1 mini',
       deviceName: 'Bambu Lab A1mini',
       title: '迷你任务',
+      synDesignTitle: null,
       status: 5,
       weight: 20,
       costTime: 900,
@@ -133,6 +134,10 @@ it('云端同步立即归档全部原始记录：去重、不覆盖，并支持�
       ).toBe(1);
       expect(
         (await first.app.inject('/api/archive?q=' + encodeURIComponent('X2D'))).json().total,
+      ).toBe(1);
+      // 项目名称（原始数据里的 synDesignTitle）也可作为搜索关键词。
+      expect(
+        (await first.app.inject('/api/archive?q=' + encodeURIComponent('手柄支架'))).json().total,
       ).toBe(1);
       expect((await first.app.inject('/api/archive?status=failed')).json().items[0].taskName).toBe(
         '迷你任务',

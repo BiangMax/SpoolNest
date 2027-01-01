@@ -103,10 +103,11 @@ export function projectTitleFromRaw(raw: unknown): string | null {
   }
   return null;
 }
-// 统一展示格式：模型名称 [项目名称]。已带相同后缀时不重复追加。
+// 统一展示格式：模型名称 [项目名称]。已带相同后缀、或项目名与模型名相同（追加只会
+// 产生 "X [X]" 冗余）时不重复追加。
 export function formatJobDisplayName(name: string, projectTitle?: string | null): string {
   const title = typeof projectTitle === 'string' ? projectTitle.trim() : '';
-  if (!title || name.includes(`[${title}]`)) return name;
+  if (!title || title === name.trim() || name.includes(`[${title}]`)) return name;
   return `${name} [${title}]`;
 }
 export const reviewLabels: Record<string, string> = {

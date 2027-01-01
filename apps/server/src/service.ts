@@ -1065,9 +1065,10 @@ export class Store {
     if (q) {
       const pattern = '%' + q.replace(/[\\%_]/g, (char) => '\\' + char) + '%';
       where.push(
-        "(task_name LIKE ? ESCAPE '\\' OR coalesce(external_id,'') LIKE ? ESCAPE '\\' OR external_device_id LIKE ? ESCAPE '\\' OR coalesce(device_model,'') LIKE ? ESCAPE '\\' OR coalesce(device_name,'') LIKE ? ESCAPE '\\' OR materials_json LIKE ? ESCAPE '\\')",
+        "(task_name LIKE ? ESCAPE '\\' OR coalesce(external_id,'') LIKE ? ESCAPE '\\' OR external_device_id LIKE ? ESCAPE '\\' OR coalesce(device_model,'') LIKE ? ESCAPE '\\' OR coalesce(device_name,'') LIKE ? ESCAPE '\\' OR materials_json LIKE ? ESCAPE '\\' OR raw_json LIKE ? ESCAPE '\\')",
       );
-      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+      // raw_json 使归档搜索覆盖展示中的项目名称（synDesignTitle/designTitle）。
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
     if (filters.status) {
       where.push('print_status=?');

@@ -41,4 +41,9 @@ describe('formatJobDisplayName', () => {
       'stand_no_feet [极简Xbox手柄支架]',
     );
   });
+
+  it('项目名与模型名相同时不追加，避免 "X [X]" 冗余', () => {
+    expect(formatJobDisplayName('装甲', '装甲')).toBe('装甲');
+    expect(formatJobDisplayName('装甲', ' 装甲 ')).toBe('装甲');
+  });
 });
