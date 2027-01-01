@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Search,
@@ -25,6 +25,7 @@ import { useWorkspace } from './lib/store';
 import { setToken } from './lib/api';
 import ReviewDrawer from './components/ReviewDrawer.vue';
 import BambuLoginModal from './components/BambuLoginModal.vue';
+import SessionValidity from './components/SessionValidity.vue';
 const store = useWorkspace(),
   route = useRoute(),
   router = useRouter(),
@@ -34,6 +35,7 @@ const store = useWorkspace(),
   token = ref(''),
   loginOpen = ref(false),
   menuTrigger = ref<HTMLButtonElement>();
+const lastAccount = computed(() => store.data?.sync.account ?? null);
 const mobileViewport = window.matchMedia('(max-width: 760px)');
 function closeDesktopMenu() {
   if (!mobileViewport.matches) mobileOpen.value = false;
@@ -137,6 +139,15 @@ function unlock() {
             <p class="muted">
               当前未登录或登录已失效。请使用工作空间绑定的拓竹账号登录，登录后才会显示与账号匹配的库存、打印任务与设备信息。
             </p>
+            <SessionValidity
+              v-if="lastAccount"
+              :logged-in="false"
+              :expired="true"
+              :phone-masked="lastAccount.phoneMasked"
+              :logged-in-at="lastAccount.loggedInAt"
+              :expires-at="lastAccount.expiresAt"
+              :timezone="store.data?.settings.timezone"
+            />
             <button class="button primary auth-login-button" @click="loginOpen = true">
               <LogIn :size="16" />登录拓竹账号
             </button>

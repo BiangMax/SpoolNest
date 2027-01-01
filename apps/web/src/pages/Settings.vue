@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next';
 import CloudRecovery from '../components/CloudRecovery.vue';
 import BambuLoginModal from '../components/BambuLoginModal.vue';
+import SessionValidity from '../components/SessionValidity.vue';
 import PageHeading from '../components/PageHeading.vue';
 import { useWorkspace } from '../lib/store';
 import { download } from '../lib/api';
@@ -169,16 +170,15 @@ async function preferences() {
               }}</strong></span
             >
           </div>
-          <div v-if="loggedIn" class="account-login-state" role="status">
-            <CheckCircle2 :size="16" />
-            <span
-              >已登录拓竹账号 <strong>{{ loginAccount?.phoneMasked }}</strong></span
-            >
-            <small>登录于 {{ date(loginAccount?.loggedInAt || null) }}</small>
-          </div>
-          <div v-else-if="store.data?.sync.loginExpired" class="error-banner" role="alert">
-            拓竹账号登录已过期，请重新登录。
-          </div>
+          <SessionValidity
+            v-if="loggedIn || store.data?.sync.loginExpired"
+            :logged-in="loggedIn"
+            :expired="!!store.data?.sync.loginExpired"
+            :phone-masked="loginAccount?.phoneMasked || ''"
+            :logged-in-at="loginAccount?.loggedInAt || null"
+            :expires-at="loginAccount?.expiresAt || null"
+            :timezone="store.data?.settings.timezone"
+          />
           <div v-if="store.data?.sync.error" class="error-banner">{{ store.data.sync.error }}</div>
           <div class="setup-steps">
             <div>

@@ -4950,3 +4950,124 @@ table,
     flex-wrap: wrap;
   }
 }
+
+/* Login session validity */
+.session-validity {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 16px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.session-validity-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.session-validity-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.session-validity-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 140px;
+}
+.session-validity-title strong {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.session-validity-title small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.session-validity-phone {
+  margin-left: 0.45em;
+}
+.session-validity-state {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.session-validity-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.session-validity-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--muted);
+  transition:
+    width 0.6s linear,
+    background var(--ease);
+}
+.session-validity-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.session-validity-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.session-validity.is-active .session-validity-icon,
+.session-validity.is-active .session-validity-state {
+  color: var(--success);
+}
+.session-validity.is-active .session-validity-track i {
+  background: var(--success);
+}
+.session-validity.is-warning .session-validity-icon,
+.session-validity.is-warning .session-validity-state {
+  color: var(--warning);
+}
+.session-validity.is-warning .session-validity-track i {
+  background: var(--warning);
+}
+.session-validity.is-expired {
+  background: var(--danger-bg);
+  border-color: #d45d6422;
+}
+.session-validity.is-expired .session-validity-icon,
+.session-validity.is-expired .session-validity-state,
+.session-validity.is-expired .session-validity-title small,
+.session-validity.is-expired .session-validity-meta strong {
+  color: var(--danger);
+}
+.session-validity.is-expired .session-validity-track i {
+  background: var(--danger);
+}
+.auth-card .session-validity {
+  margin: 20px 0 0;
+  text-align: left;
+}
