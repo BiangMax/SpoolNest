@@ -2308,11 +2308,36 @@ tbody tr:hover {
   color: var(--muted);
   font-size: 11px;
 }
+.settings-page {
+  width: 100%;
+  max-width: calc(155px + var(--space-6) + 850px);
+  margin-inline: auto;
+}
 .settings-layout {
   display: grid;
   grid-template-columns: 155px minmax(0, 850px);
   gap: var(--space-6);
   align-items: start;
+}
+@media (min-width: 1514px) {
+  .settings-page {
+    max-width: none;
+  }
+  .settings-page .page-heading {
+    max-width: 850px;
+    margin-inline: auto;
+  }
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 850px) minmax(0, 1fr);
+  }
+  .settings-index {
+    grid-column: 1;
+    justify-self: end;
+    width: 155px;
+  }
+  .settings-sections {
+    grid-column: 2;
+  }
 }
 .settings-panel .panel-heading {
   border-bottom: 1px solid var(--border);
