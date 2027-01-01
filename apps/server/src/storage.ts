@@ -8,6 +8,7 @@ export const migrations = [
   '007_printer_account.sql',
   '008_task_device_model.sql',
   '009_print_archive.sql',
+  '010_spool_history_backup.sql',
 ];
 export const SCHEMA_VERSION = migrations.length;
 

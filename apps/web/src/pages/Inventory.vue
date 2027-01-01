@@ -23,7 +23,14 @@ import { useWorkspace } from '../lib/store';
 import { filterChip, useViewPreference } from '../lib/view-preferences';
 import { grams, weight, date, shortId, money } from '../lib/format';
 import { download, api } from '../lib/api';
-import { type Spool, transactionLabels } from '../../../../packages/shared/src';
+import {
+  type Spool,
+  type SpoolChangeEntry,
+  transactionLabels,
+  spoolChangeActionLabels,
+  spoolChangeSourceLabels,
+} from '../../../../packages/shared/src';
+import { formatSpoolFieldValue, spoolFieldLabel } from '../lib/spool-change';
 import SpoolForm from '../components/SpoolForm.vue';
 import SpoolIcon from '../components/SpoolIcon.vue';
 import Modal from '../components/Modal.vue';
@@ -56,7 +63,10 @@ const store = useWorkspace(),
   reason = ref(''),
   calSource = ref('weighed'),
   error = ref(''),
-  saving = ref(false);
+  saving = ref(false),
+  detailHistory = ref<SpoolChangeEntry[]>([]),
+  historyLoading = ref(false),
+  historyError = ref('');
 const linkedSearch = computed(() => (typeof route.query.q === 'string' ? route.query.q : null));
 const search = computed({
   get: () => linkedSearch.value ?? savedSearch.value,
@@ -179,6 +189,20 @@ function open(s: Spool) {
   calibration.value = s.remainingMg / 1000;
   reason.value = '';
   error.value = '';
+  detailHistory.value = [];
+  void loadHistory(s.id);
+}
+async function loadHistory(spoolId: string) {
+  historyLoading.value = true;
+  historyError.value = '';
+  try {
+    detailHistory.value = await api<SpoolChangeEntry[]>(`/spools/${spoolId}/history?limit=50`);
+  } catch (e) {
+    detailHistory.value = [];
+    historyError.value = (e as Error).message;
+  } finally {
+    historyLoading.value = false;
+  }
 }
 async function calibrate() {
   if (!detail.value) return;
@@ -196,6 +220,7 @@ async function calibrate() {
       'POST',
       '重量已校准，流水已保存',
     );
+    await loadHistory(detail.value.id);
     reason.value = '';
   } catch (e) {
     error.value = (e as Error).message;
@@ -547,6 +572,33 @@ async function exportCsv() {
               >{{ t.deltaMg > 0 ? '+' : '' }}{{ grams(t.deltaMg) }} g</strong
             ><small>{{ grams(t.beforeMg) }} → {{ grams(t.afterMg) }} g</small>
           </div>
+        </div>
+      </div>
+      <div class="form-section-title"><History :size="17" />更改记录</div>
+      <div v-if="historyError" class="error-banner" role="alert">{{ historyError }}</div>
+      <div v-else-if="historyLoading && !detailHistory.length" class="muted change-log-empty">
+        正在加载更改记录…
+      </div>
+      <div v-else-if="!detailHistory.length" class="muted change-log-empty">暂无更改记录。</div>
+      <div v-else class="change-log">
+        <div v-for="h in detailHistory" :key="h.id" class="change-log-row">
+          <div class="change-log-head">
+            <strong>{{ spoolChangeActionLabels[h.action] || h.action }}</strong>
+            <small
+              >{{ date(h.createdAt, store.data?.settings.timezone) }} ·
+              {{ spoolChangeSourceLabels[h.source] || h.source
+              }}<template v-if="h.notes"> · {{ h.notes }}</template></small
+            >
+          </div>
+          <div v-if="h.changedFields.length" class="change-log-fields">
+            <span v-for="f in h.changedFields" :key="f">
+              {{ spoolFieldLabel(f) }}：{{ formatSpoolFieldValue(f, h.before[f]) }} →
+              {{ formatSpoolFieldValue(f, h.after[f]) }}
+            </span>
+          </div>
+          <small v-if="h.result && h.result !== 'success'" class="danger-text"
+            >失败：{{ h.error || h.result }}</small
+          >
         </div>
       </div></template
     ></Modal

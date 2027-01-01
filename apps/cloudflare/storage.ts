@@ -99,9 +99,17 @@ export class DurableDatabase implements WorkspaceStorage {
     // Remove and reinstate the delete guard inside this one transaction. All other
     // connections see either the old protected ledger or the new protected ledger.
     this.run('DROP TRIGGER ledger_immutable_delete');
+    this.run('DROP TRIGGER spool_change_log_immutable_update');
+    this.run('DROP TRIGGER spool_change_log_immutable_delete');
     for (const table of [...backupTables].reverse()) this.run('DELETE FROM ' + identifier(table));
     this.run(
       "CREATE TRIGGER ledger_immutable_delete BEFORE DELETE ON inventory_transaction BEGIN SELECT RAISE(ABORT,'inventory ledger is append-only'); END",
+    );
+    this.run(
+      "CREATE TRIGGER spool_change_log_immutable_update BEFORE UPDATE ON spool_change_log BEGIN SELECT RAISE(ABORT,'spool change log is append-only'); END",
+    );
+    this.run(
+      "CREATE TRIGGER spool_change_log_immutable_delete BEFORE DELETE ON spool_change_log BEGIN SELECT RAISE(ABORT,'spool change log is append-only'); END",
     );
     const info = readBackup(
       source,

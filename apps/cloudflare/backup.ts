@@ -21,6 +21,9 @@ export const backupTables = [
   'integration_config',
   'settings',
   'restock_rule',
+  'spool_change_log',
+  'spool_backup',
+  'spool_restore_log',
 ] as const;
 export const seededTables = new Set<string>([
   'schema_migration',
@@ -60,6 +63,8 @@ export function readBackup(
   for (const table of backupTables) {
     if (table === 'restock_rule' && version < 6) continue;
     if (table === 'print_archive' && version < 9) continue;
+    if (['spool_change_log', 'spool_backup', 'spool_restore_log'].includes(table) && version < 10)
+      continue;
     const name = identifier(table);
     if (seededTables.has(table)) take('DELETE FROM ' + name + ';\n');
     let cols = columns(table);

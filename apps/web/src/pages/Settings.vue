@@ -18,6 +18,7 @@ import {
 import CloudRecovery from '../components/CloudRecovery.vue';
 import BambuLoginModal from '../components/BambuLoginModal.vue';
 import SessionValidity from '../components/SessionValidity.vue';
+import SpoolBackups from '../components/SpoolBackups.vue';
 import PageHeading from '../components/PageHeading.vue';
 import { useWorkspace } from '../lib/store';
 import { download } from '../lib/api';
@@ -391,6 +392,7 @@ async function preferences() {
               <Download :size="16" />{{ backupBusy ? '备份中…' : '下载备份' }}
             </button>
           </div>
+          <SpoolBackups />
           <CloudRecovery v-if="backupFormat === 'sql'" />
           <div class="settings-row">
             <div>

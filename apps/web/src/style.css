@@ -5111,3 +5111,211 @@ table,
     flex-basis: 100%;
   }
 }
+
+/* Spool change history */
+.change-log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.change-log-empty {
+  font-size: 12px;
+}
+.change-log-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+.change-log-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.change-log-head strong {
+  font-size: 12px;
+  color: var(--text);
+}
+.change-log-head small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.change-log-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Spool state backups */
+.spool-backups {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.spool-backups .settings-row {
+  align-items: flex-start;
+}
+.backup-empty {
+  margin: 14px 0 0;
+  font-size: 12px;
+}
+.spool-backup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+.spool-backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+.spool-backup-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.spool-backup-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.spool-backup-title strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.spool-backup-info small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.spool-backup-row .actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.backup-preview-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.backup-preview-stats span {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+  font-size: 11px;
+  color: var(--secondary);
+}
+.backup-preview-stats strong {
+  color: var(--text);
+  font-size: 13px;
+  margin-right: 2px;
+}
+.backup-preview-meta {
+  margin: 10px 0 0;
+  font-size: 11px;
+}
+.backup-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+.backup-change-list > article {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+.backup-change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.backup-change-head strong {
+  font-size: 12px;
+}
+.backup-change-field {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: var(--secondary);
+  flex-wrap: wrap;
+}
+.backup-change-field strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.backup-conflict-list {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: var(--radius-control);
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.backup-conflict-list h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.backup-conflict-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.backup-conflict-modes label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  cursor: pointer;
+}
+.backup-confirm-check {
+  margin-top: 14px;
+}
+.backup-typed-confirm {
+  margin-top: 10px;
+}
+.backup-restore-confirm:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.backup-result-summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .spool-backups .settings-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

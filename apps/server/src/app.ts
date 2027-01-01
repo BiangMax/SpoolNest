@@ -362,6 +362,25 @@ export function createStorageApp<T extends WorkspaceStorage>(
   app.post<{ Params: { id: string } }>('/api/spools/:id/cloud-decision', async (req) =>
     store.decideCloudSpool(req.params.id, req.body),
   );
+  app.get<{ Params: { id: string } }>('/api/spools/:id/history', async (req) =>
+    store.spoolHistory(req.params.id, req.query ?? {}),
+  );
+  app.get('/api/spool-backups', async () => store.listSpoolBackups());
+  app.post('/api/spool-backups', async (req, reply) =>
+    reply.code(201).send(store.createSpoolBackup(req.body ?? {})),
+  );
+  app.get<{ Params: { id: string } }>('/api/spool-backups/:id', async (req) =>
+    store.spoolBackup(req.params.id),
+  );
+  app.delete<{ Params: { id: string } }>('/api/spool-backups/:id', async (req) =>
+    store.deleteSpoolBackup(req.params.id),
+  );
+  app.post<{ Params: { id: string } }>('/api/spool-backups/:id/preview', async (req) =>
+    store.previewSpoolBackupRestore(req.params.id),
+  );
+  app.post<{ Params: { id: string } }>('/api/spool-backups/:id/restore', async (req) =>
+    store.restoreSpoolBackup(req.params.id, req.body ?? {}),
+  );
   app.get('/api/jobs', async () => store.jobs());
   app.get('/api/archive', async (req) => {
     const query = z

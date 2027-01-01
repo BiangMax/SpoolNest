@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { DomainError, required } from './database';
 import type { WorkspaceStorage } from './storage';
@@ -25,6 +25,14 @@ import {
   type PrintArchiveRecord,
   type PrintArchiveDetail,
   type PrintArchivePage,
+  spoolFieldLabels,
+  type SpoolChangeEntry,
+  type SpoolBackupSummary,
+  type SpoolBackupPreview,
+  type SpoolBackupChange,
+  type SpoolBackupConflict,
+  type SpoolBackupFieldChange,
+  type SpoolRestoreResult,
 } from '../../../packages/shared/src';
 import type { CloudArchiveRecord } from '../../../packages/printer-adapters/src';
 const now = () => new Date().toISOString();
@@ -65,6 +73,32 @@ const camel = (row: any): any =>
   Object.fromEntries(
     Object.entries(row).map(([k, v]) => [k.replace(/_([a-z])/g, (_, x) => x.toUpperCase()), v]),
   );
+type SpoolBackupItem = {
+  id: string;
+  product: {
+    brand: string;
+    name: string;
+    material: string;
+    subtype: string;
+    colorName: string;
+    colorHex: string;
+    colorCode: string;
+    netMg: number;
+  };
+  remainingMg: number;
+  emptyMg: number | null;
+  priceCents: number | null;
+  purchasedAt: string | null;
+  openedAt: string | null;
+  location: string;
+  notes: string;
+  status: string;
+  cloudSpoolId: number | null;
+  cloudKeepLocal: boolean;
+  version: number;
+  createdAt: string;
+};
+type SpoolBackupPayload = { schemaVersion: 1; capturedAt: string; spools: SpoolBackupItem[] };
 export class Store {
   constructor(readonly db: WorkspaceStorage) {}
   spools(): Spool[] {
@@ -129,6 +163,7 @@ export class Store {
     reviewId: string | null = null,
     costOverride?: number | null,
     productOverride?: string,
+    history?: { skip?: boolean; action?: string; relatedId?: string | null; notes?: string },
   ) {
     const s = required(
       this.db.one<any>(
@@ -151,9 +186,10 @@ export class Store {
         : s.price_cents === null
           ? null
           : (-deltaMg / s.net_mg) * s.price_cents;
+    const transactionId = randomUUID();
     this.db.run(
       'INSERT INTO inventory_transaction VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      randomUUID(),
+      transactionId,
       spoolId,
       jobId,
       reviewId,
@@ -167,14 +203,140 @@ export class Store {
       kind === 'initial' || kind === 'calibration' || kind === 'manual' ? null : cost,
       productOverride ?? s.product_id,
     );
+    if (!history?.skip) {
+      const action =
+        history?.action ??
+        (kind === 'consumption'
+          ? 'review_deduct'
+          : kind === 'correction'
+            ? 'review_correct'
+            : kind === 'restore'
+              ? 'review_restore'
+              : kind === 'calibration' || kind === 'manual'
+                ? 'calibrate'
+                : kind === 'backup_restore'
+                  ? 'backup_restore'
+                  : kind === 'initial'
+                    ? null
+                    : 'weight');
+      if (action)
+        this.logSpoolChange({
+          spoolId,
+          action,
+          source,
+          before: { remainingMg: s.remaining_mg },
+          after: { remainingMg: after },
+          deltaMg,
+          transactionId,
+          relatedId: history?.relatedId ?? reviewId ?? jobId ?? null,
+          notes: history?.notes ?? notes,
+        });
+    }
+    return transactionId;
+  }
+  private spoolDisplayState(id: string) {
+    const row = this.db.one<any>(
+      `SELECT s.*,p.brand,p.name,p.material,p.subtype,p.color_name,p.color_hex,p.color_code,p.net_mg
+       FROM spool s JOIN filament_product p ON p.id=s.product_id WHERE s.id=?`,
+      id,
+    );
+    if (!row) return null;
+    return {
+      brand: row.brand,
+      name: row.name,
+      material: row.material,
+      subtype: row.subtype,
+      colorName: row.color_name,
+      colorHex: row.color_hex,
+      colorCode: row.color_code,
+      netMg: row.net_mg,
+      remainingMg: row.remaining_mg,
+      emptyMg: row.empty_mg,
+      priceCents: row.price_cents,
+      purchasedAt: row.purchased_at,
+      openedAt: row.opened_at,
+      location: row.location,
+      notes: row.notes,
+      status: row.status,
+    } as Record<string, unknown>;
+  }
+  private diffStates(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+    const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+    return [...fields].filter(
+      (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]),
+    );
+  }
+  private logSpoolChange(input: {
+    spoolId: string;
+    action: string;
+    source: string;
+    before?: Record<string, unknown> | null;
+    after?: Record<string, unknown> | null;
+    changedFields?: string[];
+    deltaMg?: number | null;
+    transactionId?: string | null;
+    relatedId?: string | null;
+    result?: string;
+    error?: string;
+    notes?: string;
+  }) {
+    const before = input.before ?? {};
+    const after = input.after ?? {};
+    const fields = input.changedFields ?? this.diffStates(before, after);
+    this.db.run(
+      'INSERT INTO spool_change_log(id,spool_id,action,source,changed_fields,before_json,after_json,delta_mg,transaction_id,related_id,result,error,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      randomUUID(),
+      input.spoolId,
+      input.action,
+      input.source,
+      JSON.stringify(fields),
+      JSON.stringify(before),
+      JSON.stringify(after),
+      input.deltaMg ?? null,
+      input.transactionId ?? null,
+      input.relatedId ?? null,
+      input.result ?? 'success',
+      input.error ?? '',
+      input.notes ?? '',
+      now(),
+    );
+  }
+  spoolHistory(id: string, raw: unknown = {}) {
+    this.spool(id);
+    const input = z
+      .object({ limit: z.coerce.number().int().min(1).max(200).default(100) })
+      .parse(raw ?? {});
+    return this.db
+      .all<any>(
+        'SELECT * FROM spool_change_log WHERE spool_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?',
+        id,
+        input.limit,
+      )
+      .map((row): SpoolChangeEntry => ({
+        id: row.id,
+        spoolId: row.spool_id,
+        action: row.action,
+        source: row.source,
+        changedFields: safeJsonParse(row.changed_fields, []),
+        before: safeJsonParse(row.before_json, {}),
+        after: safeJsonParse(row.after_json, {}),
+        deltaMg: row.delta_mg ?? null,
+        transactionId: row.transaction_id ?? null,
+        relatedId: row.related_id ?? null,
+        result: row.result || 'success',
+        error: row.error || '',
+        notes: row.notes || '',
+        createdAt: row.created_at,
+      }));
   }
   addSpools(raw: unknown) {
     const input = spoolSchema.parse(raw);
     return this.db.transaction(() => this.insertSpools(input, this.nextSpoolChangeBatch()));
   }
-  private insertSpools(input: z.infer<typeof spoolSchema>, batch: number) {
+  private insertSpools(input: z.infer<typeof spoolSchema>, batch: number, source = 'manual') {
     const productId = this.product(input.product);
     const ids: string[] = [];
+    const note = source === 'import' ? '导入料卷' : '录入实体料卷';
     for (let i = 0; i < input.count; i++) {
       const id = randomUUID();
       this.db.run(
@@ -190,7 +352,16 @@ export class Store {
         input.status,
         now(),
       );
-      this.change(id, batch, input.remainingMg, 'initial', 'manual', '录入实体料卷');
+      this.change(id, batch, input.remainingMg, 'initial', source, note);
+      this.logSpoolChange({
+        spoolId: id,
+        action: 'create',
+        source,
+        before: {},
+        after: this.spoolDisplayState(id) ?? {},
+        deltaMg: input.remainingMg,
+        notes: note,
+      });
       ids.push(id);
     }
     return ids.map((id) => this.spool(id));
@@ -199,7 +370,7 @@ export class Store {
     const inputs = z.array(spoolSchema).min(1).max(1000).parse(rows);
     return this.db.transaction(() => {
       const batch = this.nextSpoolChangeBatch();
-      return inputs.flatMap((input) => this.insertSpools(input, batch));
+      return inputs.flatMap((input) => this.insertSpools(input, batch, 'import'));
     });
   }
   // 实验性云端库存同步（Bambu）。合并策略：只新增本地没有的卷、对同规格唯一候选回链
@@ -294,6 +465,15 @@ export class Store {
             batch,
             chosen,
           );
+          this.logSpoolChange({
+            spoolId: chosen,
+            action: 'cloud_sync',
+            source: 'cloud_sync',
+            before: { cloudSpoolId: null },
+            after: { cloudSpoolId: hit.id },
+            changedFields: ['cloudSpoolId'],
+            notes: '关联云端料卷',
+          });
           const s = this.spool(chosen);
           if (!this.reportDrift(s, label, remainMg, differences))
             linked.push({ spoolId: chosen, label: `${label} ${remainMg}g` });
@@ -322,6 +502,15 @@ export class Store {
           now(),
         );
         this.change(id, batch, remainMg, 'initial', 'cloud_report', '拓竹云端库存同步（报告值）');
+        this.logSpoolChange({
+          spoolId: id,
+          action: 'create',
+          source: 'cloud_sync',
+          before: {},
+          after: this.spoolDisplayState(id) ?? {},
+          deltaMg: remainMg,
+          notes: '拓竹云端库存同步（报告值）',
+        });
         added++;
       }
       const cloudIds = new Set(hits.map((h) => h.id));
@@ -422,6 +611,7 @@ export class Store {
       if (s.status === 'archived') throw new DomainError('料卷已归档，请重新对照', 409);
       if (input.decision === 'archive' && s.installed.length)
         throw new DomainError('请先解绑已安装的料卷，再归档', 409);
+      const beforeState = this.spoolDisplayState(id) ?? {};
       this.db.run(
         'UPDATE spool SET cloud_keep_local=?,status=?,last_change_batch=COALESCE(?,last_change_batch),version=version+1 WHERE id=?',
         input.decision === 'keep' ? 1 : 0,
@@ -429,6 +619,17 @@ export class Store {
         input.decision === 'archive' ? this.nextSpoolChangeBatch() : null,
         id,
       );
+      const afterState = this.spoolDisplayState(id) ?? {};
+      const changedFields = this.diffStates(beforeState, afterState);
+      this.logSpoolChange({
+        spoolId: id,
+        action: input.decision === 'archive' ? 'archive' : 'keep',
+        source: 'cloud_sync',
+        before: beforeState,
+        after: afterState,
+        changedFields: changedFields.length ? changedFields : ['status'],
+        notes: input.decision === 'archive' ? '归档未对应的库存料卷' : '保留本地库存料卷',
+      });
       if (report && entry) {
         if (input.decision === 'keep') {
           entry.kept = true;
@@ -481,6 +682,7 @@ export class Store {
       if (input.status === 'archived' && old.installed.length)
         throw new DomainError('请先解绑已安装的料卷');
       const productId = this.product(input.product);
+      const before = this.spoolDisplayState(id) ?? {};
       const changed =
         old.productId !== productId ||
         old.emptyMg !== input.emptyMg ||
@@ -503,6 +705,18 @@ export class Store {
         changed ? this.nextSpoolChangeBatch() : null,
         id,
       );
+      const after = this.spoolDisplayState(id) ?? {};
+      const changedFields = this.diffStates(before, after);
+      if (changedFields.length)
+        this.logSpoolChange({
+          spoolId: id,
+          action: 'edit',
+          source: 'manual',
+          before,
+          after,
+          changedFields,
+          notes: '编辑料卷信息',
+        });
       return this.spool(id);
     });
   }
@@ -1182,6 +1396,451 @@ export class Store {
       return this.job(id);
     });
   }
+  private spoolBackupItems(): SpoolBackupItem[] {
+    return this.db
+      .all<any>(
+        `SELECT s.*,p.brand,p.name,p.material,p.subtype,p.color_name,p.color_hex,p.color_code,p.net_mg
+         FROM spool s JOIN filament_product p ON p.id=s.product_id ORDER BY s.id`,
+      )
+      .map((row) => ({
+        id: row.id,
+        product: {
+          brand: row.brand,
+          name: row.name,
+          material: row.material,
+          subtype: row.subtype,
+          colorName: row.color_name,
+          colorHex: row.color_hex,
+          colorCode: row.color_code,
+          netMg: row.net_mg,
+        },
+        remainingMg: row.remaining_mg,
+        emptyMg: row.empty_mg,
+        priceCents: row.price_cents,
+        purchasedAt: row.purchased_at,
+        openedAt: row.opened_at,
+        location: row.location,
+        notes: row.notes,
+        status: row.status,
+        cloudSpoolId: row.cloud_spool_id ?? null,
+        cloudKeepLocal: !!row.cloud_keep_local,
+        version: row.version,
+        createdAt: row.created_at,
+      }));
+  }
+  private backupSummary(row: any): SpoolBackupSummary {
+    return {
+      id: row.id,
+      label: row.label,
+      note: row.note || '',
+      kind: row.kind,
+      spoolCount: row.spool_count,
+      activeCount: row.active_count,
+      totalRemainingMg: row.total_remaining_mg,
+      checksum: row.checksum,
+      createdAt: row.created_at,
+    };
+  }
+  private backupSummaryById(id: string) {
+    const row = this.db.one<any>(
+      'SELECT id,label,note,kind,spool_count,active_count,total_remaining_mg,checksum,created_at FROM spool_backup WHERE id=?',
+      id,
+    );
+    if (!row) throw new DomainError('备份不存在', 404);
+    return this.backupSummary(row);
+  }
+  private insertSpoolBackup(
+    label: string | undefined,
+    note: string,
+    kind: 'manual' | 'auto_pre_restore',
+  ) {
+    const capturedAt = now();
+    const items = this.spoolBackupItems();
+    const payload: SpoolBackupPayload = { schemaVersion: 1, capturedAt, spools: items };
+    const payloadJson = JSON.stringify(payload);
+    const id = randomUUID();
+    const checksum = createHash('sha256').update(payloadJson).digest('hex');
+    const active = items.filter((item) => item.status !== 'archived');
+    const finalLabel = (
+      label?.trim() ||
+      (kind === 'auto_pre_restore' ? '恢复前自动备份' : `耗材快照 · ${items.length} 卷`)
+    ).slice(0, 80);
+    this.db.run(
+      'INSERT INTO spool_backup(id,label,note,kind,spool_count,active_count,total_remaining_mg,checksum,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      id,
+      finalLabel,
+      note.slice(0, 500),
+      kind,
+      items.length,
+      active.length,
+      active.reduce((sum, item) => sum + item.remainingMg, 0),
+      checksum,
+      payloadJson,
+      capturedAt,
+    );
+    if (kind === 'auto_pre_restore') {
+      const extras = this.db.all<any>(
+        "SELECT id FROM spool_backup WHERE kind='auto_pre_restore' ORDER BY created_at DESC,id DESC LIMIT -1 OFFSET 10",
+      );
+      for (const extra of extras) this.db.run('DELETE FROM spool_backup WHERE id=?', extra.id);
+    }
+    return this.backupSummaryById(id);
+  }
+  createSpoolBackup(raw: unknown = {}) {
+    const input = z
+      .object({
+        label: z.string().trim().max(80).optional(),
+        note: z.string().max(500).optional(),
+      })
+      .parse(raw ?? {});
+    return this.db.transaction(() =>
+      this.insertSpoolBackup(input.label, input.note || '', 'manual'),
+    );
+  }
+  listSpoolBackups(): SpoolBackupSummary[] {
+    return this.db
+      .all<any>(
+        'SELECT id,label,note,kind,spool_count,active_count,total_remaining_mg,checksum,created_at FROM spool_backup ORDER BY created_at DESC,id DESC',
+      )
+      .map((row) => this.backupSummary(row));
+  }
+  deleteSpoolBackup(id: string) {
+    const row = this.db.one<any>('SELECT kind FROM spool_backup WHERE id=?', id);
+    if (!row) throw new DomainError('备份不存在', 404);
+    if (row.kind === 'auto_pre_restore') throw new DomainError('恢复前自动备份不可手动删除', 409);
+    this.db.run('DELETE FROM spool_backup WHERE id=?', id);
+    return { deleted: true };
+  }
+  private loadSpoolBackup(id: string) {
+    const row = this.db.one<any>('SELECT * FROM spool_backup WHERE id=?', id);
+    if (!row) throw new DomainError('备份不存在', 404);
+    const actual = createHash('sha256').update(row.payload_json).digest('hex');
+    if (actual !== row.checksum)
+      throw new DomainError('备份校验失败，数据可能已损坏，无法恢复', 409);
+    let payload: SpoolBackupPayload;
+    try {
+      payload = JSON.parse(row.payload_json);
+    } catch {
+      throw new DomainError('备份数据已损坏，无法读取', 409);
+    }
+    if (!payload || payload.schemaVersion !== 1 || !Array.isArray(payload.spools))
+      throw new DomainError('备份格式不受支持', 409);
+    return { summary: this.backupSummary(row), payload };
+  }
+  spoolBackup(id: string) {
+    const backup = this.loadSpoolBackup(id);
+    return { ...backup.summary, spools: backup.payload.spools };
+  }
+  private itemCompareState(item: SpoolBackupItem) {
+    return {
+      brand: item.product.brand,
+      name: item.product.name,
+      material: item.product.material,
+      subtype: item.product.subtype,
+      colorName: item.product.colorName,
+      colorHex: item.product.colorHex,
+      colorCode: item.product.colorCode,
+      netMg: item.product.netMg,
+      remainingMg: item.remainingMg,
+      emptyMg: item.emptyMg,
+      priceCents: item.priceCents,
+      purchasedAt: item.purchasedAt,
+      openedAt: item.openedAt,
+      location: item.location,
+      notes: item.notes,
+      status: item.status,
+    } as Record<string, unknown>;
+  }
+  private spoolStateFingerprint() {
+    return hash(this.spoolBackupItems());
+  }
+  private planSpoolRestore(payload: SpoolBackupPayload) {
+    const current = new Map(this.spoolBackupItems().map((item) => [item.id, item]));
+    const snapshotIds = new Set(payload.spools.map((item) => item.id));
+    const changes: SpoolBackupChange[] = [];
+    const conflicts: SpoolBackupConflict[] = [];
+    let unchangedCount = 0;
+    let totalAbsDeltaMg = 0;
+    for (const item of payload.spools) {
+      const cur = current.get(item.id);
+      const label = [item.product.brand, item.product.name, item.product.colorHex]
+        .filter(Boolean)
+        .join(' ');
+      if (!cur) {
+        conflicts.push({
+          spoolId: item.id,
+          label,
+          reason: 'missing',
+          message: '当前库存中不存在此料卷，选择“覆盖冲突”时会按备份重建',
+        });
+        continue;
+      }
+      const before = this.itemCompareState(cur);
+      const after = this.itemCompareState(item);
+      const fields = this.diffStates(before, after);
+      if (!fields.length) {
+        unchangedCount++;
+        continue;
+      }
+      const installed = !!this.db.one(
+        'SELECT 1 AS ok FROM slot_assignment WHERE spool_id=? AND unassigned_at IS NULL LIMIT 1',
+        item.id,
+      );
+      if (item.status === 'archived' && installed) {
+        conflicts.push({
+          spoolId: item.id,
+          label,
+          reason: 'installed',
+          message: '料卷仍安装在设备上，不能恢复为已归档状态，请先解绑',
+        });
+        continue;
+      }
+      if (fields.includes('remainingMg'))
+        totalAbsDeltaMg += Math.abs((after.remainingMg as number) - (before.remainingMg as number));
+      changes.push({
+        spoolId: item.id,
+        label,
+        changes: fields.map((field) => ({
+          field,
+          label: spoolFieldLabels[field] || field,
+          before: before[field],
+          after: after[field],
+        })),
+        changedAfterBackup: cur.version !== item.version,
+      });
+    }
+    const newSpoolCount = [...current.keys()].filter((id) => !snapshotIds.has(id)).length;
+    return { changes, conflicts, unchangedCount, newSpoolCount, totalAbsDeltaMg };
+  }
+  previewSpoolBackupRestore(id: string): SpoolBackupPreview {
+    const backup = this.loadSpoolBackup(id);
+    const plan = this.planSpoolRestore(backup.payload);
+    const issuedAt = now();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const previewToken = `${issuedAt}|${hash([
+      backup.summary.id,
+      backup.summary.checksum,
+      this.spoolStateFingerprint(),
+      issuedAt,
+    ])}`;
+    return {
+      backupId: backup.summary.id,
+      label: backup.summary.label,
+      createdAt: backup.summary.createdAt,
+      backupSpoolCount: backup.payload.spools.length,
+      ...plan,
+      previewToken,
+      issuedAt,
+      expiresAt,
+    };
+  }
+  restoreSpoolBackup(id: string, raw: unknown): SpoolRestoreResult {
+    const input = z
+      .object({
+        requestId: z.string().uuid(),
+        previewToken: z.string().min(10).max(300),
+        conflictMode: z.enum(['abort', 'skip', 'override']).default('abort'),
+      })
+      .parse(raw);
+    const replayResult = () => {
+      const row = this.db.one<any>(
+        'SELECT backup_id,result_json FROM spool_restore_log WHERE request_id=?',
+        input.requestId,
+      );
+      if (!row) return null;
+      if (row.backup_id !== id) throw new DomainError('该请求编号已用于其他备份恢复', 409);
+      return JSON.parse(row.result_json) as SpoolRestoreResult;
+    };
+    const replay = replayResult();
+    if (replay) return replay;
+    const backup = this.loadSpoolBackup(id);
+    const separator = input.previewToken.indexOf('|');
+    if (separator <= 0) throw new DomainError('预览凭证无效，请重新预览', 409);
+    const issuedAt = input.previewToken.slice(0, separator);
+    const signature = input.previewToken.slice(separator + 1);
+    const issuedMs = Date.parse(issuedAt);
+    if (!Number.isFinite(issuedMs) || Date.now() - issuedMs > 10 * 60 * 1000)
+      throw new DomainError('预览已过期，请重新预览', 409);
+    const expected = hash([
+      backup.summary.id,
+      backup.summary.checksum,
+      this.spoolStateFingerprint(),
+      issuedAt,
+    ]);
+    const a = Buffer.from(signature);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b))
+      throw new DomainError('数据或预览已变化，请重新预览后再恢复', 409);
+    const plan = this.planSpoolRestore(backup.payload);
+    if (plan.conflicts.length && input.conflictMode === 'abort')
+      throw new DomainError(
+        `存在 ${plan.conflicts.length} 项冲突，请重新预览并选择跳过或覆盖冲突项`,
+        409,
+      );
+    return this.db.transaction(() => {
+      const insideReplay = replayResult();
+      if (insideReplay) return insideReplay;
+      const stamp = now();
+      const note = `从备份“${backup.summary.label}”（${backup.summary.createdAt}）恢复`;
+      const willApply =
+        plan.changes.length > 0 ||
+        (input.conflictMode === 'override' &&
+          plan.conflicts.some((conflict) => conflict.reason === 'missing'));
+      const autoBackupId = willApply
+        ? this.insertSpoolBackup(
+            `恢复前自动备份 · ${stamp.slice(0, 16).replace('T', ' ')}`,
+            `恢复到备份：${backup.summary.label}`,
+            'auto_pre_restore',
+          ).id
+        : null;
+      const restored: SpoolRestoreResult['restored'] = [];
+      const skipped: SpoolRestoreResult['skipped'] = [];
+      const batchBase = this.nextSpoolChangeBatch();
+      let offset = 0;
+      for (const change of plan.changes) {
+        const item = backup.payload.spools.find((s) => s.id === change.spoolId)!;
+        const before = this.spoolDisplayState(item.id);
+        const batch = batchBase + offset++;
+        const productId = this.product(item.product);
+        this.db.run(
+          'UPDATE spool SET product_id=?,empty_mg=?,price_cents=?,purchased_at=?,opened_at=?,location=?,notes=?,status=?,last_change_batch=?,version=version+1 WHERE id=?',
+          productId,
+          item.emptyMg,
+          item.priceCents,
+          item.purchasedAt,
+          item.openedAt,
+          item.location,
+          item.notes,
+          item.status,
+          batch,
+          item.id,
+        );
+        const currentRemaining = (this.db.one<any>(
+          'SELECT remaining_mg FROM spool WHERE id=?',
+          item.id,
+        )?.remaining_mg ?? 0) as number;
+        const delta = item.remainingMg - currentRemaining;
+        let transactionId: string | null = null;
+        if (delta !== 0)
+          transactionId = this.change(
+            item.id,
+            batch,
+            delta,
+            'backup_restore',
+            'manual',
+            note,
+            null,
+            null,
+            null,
+            productId,
+            { skip: true },
+          );
+        const after = this.spoolDisplayState(item.id);
+        this.logSpoolChange({
+          spoolId: item.id,
+          action: 'backup_restore',
+          source: 'backup',
+          before,
+          after,
+          changedFields: this.diffStates(before ?? {}, after ?? {}),
+          deltaMg: delta !== 0 ? delta : null,
+          transactionId,
+          relatedId: backup.summary.id,
+          notes: note,
+        });
+        restored.push({
+          spoolId: item.id,
+          label: change.label,
+          deltaMg: delta !== 0 ? delta : null,
+        });
+      }
+      for (const conflict of plan.conflicts) {
+        if (input.conflictMode === 'override' && conflict.reason === 'missing') {
+          const item = backup.payload.spools.find((s) => s.id === conflict.spoolId)!;
+          const productId = this.product(item.product);
+          this.db.run(
+            'INSERT INTO spool(id,product_id,remaining_mg,empty_mg,price_cents,purchased_at,opened_at,location,notes,status,cloud_spool_id,cloud_keep_local,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            item.id,
+            productId,
+            0,
+            item.emptyMg,
+            item.priceCents,
+            item.purchasedAt,
+            item.openedAt,
+            item.location,
+            item.notes,
+            item.status,
+            item.cloudSpoolId,
+            item.cloudKeepLocal ? 1 : 0,
+            item.createdAt,
+          );
+          let transactionId: string | null = null;
+          if (item.remainingMg !== 0)
+            transactionId = this.change(
+              item.id,
+              batchBase + offset++,
+              item.remainingMg,
+              'backup_restore',
+              'manual',
+              note,
+              null,
+              null,
+              null,
+              productId,
+              { skip: true },
+            );
+          const after = this.spoolDisplayState(item.id);
+          this.logSpoolChange({
+            spoolId: item.id,
+            action: 'backup_restore',
+            source: 'backup',
+            before: {},
+            after,
+            deltaMg: item.remainingMg !== 0 ? item.remainingMg : null,
+            transactionId,
+            relatedId: backup.summary.id,
+            notes: note,
+          });
+          restored.push({
+            spoolId: item.id,
+            label: conflict.label,
+            deltaMg: item.remainingMg !== 0 ? item.remainingMg : null,
+          });
+        } else {
+          skipped.push({
+            spoolId: conflict.spoolId,
+            label: conflict.label,
+            reason: conflict.message,
+          });
+        }
+      }
+      if (restored.length) this.db.run("DELETE FROM settings WHERE id='spool-comparison'");
+      const result: SpoolRestoreResult = {
+        requestId: input.requestId,
+        backupId: backup.summary.id,
+        mode: input.conflictMode,
+        restored,
+        skipped,
+        restoredCount: restored.length,
+        skippedCount: skipped.length,
+        autoBackupId,
+        restoredAt: stamp,
+      };
+      this.db.run(
+        'INSERT INTO spool_restore_log(id,backup_id,request_id,mode,restored_count,skipped_count,result_json,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        randomUUID(),
+        backup.summary.id,
+        input.requestId,
+        input.conflictMode,
+        restored.length,
+        skipped.length,
+        JSON.stringify(result),
+        stamp,
+      );
+      return result;
+    });
+  }
+
   printers(accountPhone: string | null = null): Printer[] {
     const rows = accountPhone
       ? this.db.all<any>('SELECT * FROM printer WHERE account_phone=? ORDER BY name', accountPhone)

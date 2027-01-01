@@ -106,6 +106,7 @@ export const transactionLabels: Record<string, string> = {
   calibration: '重量校准',
   restore: '库存恢复',
   correction: '打印任务更正',
+  backup_restore: '备份恢复',
 };
 export type Product = z.infer<typeof productSchema> & { id: string };
 export type Spool = Omit<z.infer<typeof spoolSchema>, 'product' | 'count'> & {
@@ -343,4 +344,122 @@ export type PrinterTelemetry = {
   temperatures: PrinterTemperature[];
   ams2Pro?: Ams2ProTelemetry[];
   bmcu?: FeederTelemetry[];
+};
+
+export const spoolChangeActionLabels: Record<string, string> = {
+  create: '新增料卷',
+  edit: '编辑信息',
+  weight: '调整重量',
+  calibrate: '校准/调整重量',
+  review_deduct: '核对扣减',
+  review_correct: '核对更正',
+  review_restore: '撤销/恢复库存',
+  cloud_sync: '云端库存同步',
+  archive: '归档料卷',
+  keep: '保留在库',
+  backup_restore: '恢复备份',
+};
+export const spoolChangeSourceLabels: Record<string, string> = {
+  manual: '手动',
+  weighed: '称重',
+  cloud_report: '云端报告',
+  cloud_sync: '云端同步',
+  backup: '备份恢复',
+  review: '人工核对',
+  import: '导入',
+};
+export const spoolFieldLabels: Record<string, string> = {
+  brand: '品牌',
+  name: '名称',
+  material: '材质',
+  subtype: '子类',
+  colorName: '颜色名称',
+  colorHex: '颜色',
+  colorCode: '色号',
+  netMg: '标称净重',
+  remainingMg: '剩余重量',
+  emptyMg: '空盘重量',
+  priceCents: '购入价格',
+  purchasedAt: '购入日期',
+  openedAt: '开封日期',
+  location: '存放位置',
+  notes: '备注',
+  status: '状态',
+  cloudSpoolId: '云端关联',
+};
+export const spoolStatusLabels: Record<string, string> = {
+  sealed: '未开封',
+  opened: '已开封',
+  empty: '已用尽',
+  archived: '已归档',
+};
+export type SpoolChangeEntry = {
+  id: string;
+  spoolId: string;
+  action: string;
+  source: string;
+  changedFields: string[];
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  deltaMg: number | null;
+  transactionId: string | null;
+  relatedId: string | null;
+  result: string;
+  error: string;
+  notes: string;
+  createdAt: string;
+};
+export type SpoolBackupSummary = {
+  id: string;
+  label: string;
+  note: string;
+  kind: string;
+  spoolCount: number;
+  activeCount: number;
+  totalRemainingMg: number;
+  checksum: string;
+  createdAt: string;
+};
+export type SpoolBackupFieldChange = {
+  field: string;
+  label: string;
+  before: unknown;
+  after: unknown;
+};
+export type SpoolBackupChange = {
+  spoolId: string;
+  label: string;
+  changes: SpoolBackupFieldChange[];
+  changedAfterBackup: boolean;
+};
+export type SpoolBackupConflict = {
+  spoolId: string;
+  label: string;
+  reason: string;
+  message: string;
+};
+export type SpoolBackupPreview = {
+  backupId: string;
+  label: string;
+  createdAt: string;
+  backupSpoolCount: number;
+  changes: SpoolBackupChange[];
+  conflicts: SpoolBackupConflict[];
+  unchangedCount: number;
+  newSpoolCount: number;
+  totalAbsDeltaMg: number;
+  previewToken: string;
+  issuedAt: string;
+  expiresAt: string;
+};
+export type SpoolRestoreResult = {
+  requestId: string;
+  backupId: string;
+  mode: string;
+  restored: { spoolId: string; label: string; deltaMg: number | null }[];
+  skipped: { spoolId: string; label: string; reason: string }[];
+  restoredCount: number;
+  skippedCount: number;
+  autoBackupId: string | null;
+  restoredAt: string;
 };
