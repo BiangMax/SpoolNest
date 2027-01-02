@@ -13,6 +13,7 @@ export function spoolFieldLabel(field: string) {
 export function formatSpoolFieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '未设置';
   if (field === 'status') return spoolStatusLabels[String(value)] || String(value);
+  if (typeof value === 'boolean') return value ? '是' : '否';
   if (MG_FIELDS.has(field)) return typeof value === 'number' ? `${grams(value)} g` : String(value);
   if (PRICE_FIELDS.has(field))
     return typeof value === 'number' ? `¥${(value / 100).toFixed(2)}` : String(value);

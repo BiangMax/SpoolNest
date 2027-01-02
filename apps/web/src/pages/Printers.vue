@@ -169,13 +169,6 @@ async function bind() {
     saving.value = false;
   }
 }
-function visibleSlots(printer: PrinterType) {
-  return printer.model === 'A1 mini'
-    ? printer.slots.filter(
-        (source) => source.kind !== 'ams_lite' || !/^AMS lite · [1-4]$/.test(source.name),
-      )
-    : printer.slots;
-}
 function openAddSlot(printer: PrinterType) {
   slotPrinter.value = printer;
   const singleNozzle = printer.model === 'A1 mini';
@@ -306,13 +299,12 @@ async function showHistory() {
             }}</strong>
           </div>
         </div>
-        <div v-if="p.model !== 'A1 mini'" class="printer-meta-card">
+        <div class="printer-meta-card">
           <span class="meta-icon"><Link2 :size="15" /></span>
           <div>
             <small>供料绑定</small>
             <strong
-              >{{ visibleSlots(p).filter((s) => s.spoolId).length }} /
-              {{ visibleSlots(p).length }} 个来源</strong
+              >{{ p.slots.filter((s) => s.spoolId).length }} / {{ p.slots.length }} 个来源</strong
             >
           </div>
         </div>
@@ -326,14 +318,13 @@ async function showHistory() {
       <div class="printer-supplies">
         <div class="printer-supplies-head">
           <div class="printer-section-label">供料来源与料卷绑定</div>
-          <small v-if="visibleSlots(p).length"
-            >{{ visibleSlots(p).filter((s) => s.spoolId).length }} /
-            {{ visibleSlots(p).length }} 已绑定</small
+          <small v-if="p.slots.length"
+            >{{ p.slots.filter((s) => s.spoolId).length }} / {{ p.slots.length }} 已绑定</small
           >
         </div>
-        <div v-if="visibleSlots(p).length" class="slots">
+        <div v-if="p.slots.length" class="slots">
           <button
-            v-for="(s, i) in visibleSlots(p)"
+            v-for="(s, i) in p.slots"
             :key="s.id"
             class="slot-row"
             :class="{ 'is-bound': !!s.spoolId }"
@@ -578,8 +569,10 @@ async function showHistory() {
       <strong>{{ h.printerName }} · {{ h.slotName }}</strong>
       <p>#{{ shortId(h.spoolId) }}</p>
       <small
-        >安装 {{ date(h.assignedAt) }} →
-        {{ h.unassignedAt ? date(h.unassignedAt) : '仍在使用' }}</small
+        >安装 {{ date(h.assignedAt, store.data?.settings.timezone) }} →
+        {{
+          h.unassignedAt ? date(h.unassignedAt, store.data?.settings.timezone) : '仍在使用'
+        }}</small
       >
     </div>
     <p v-if="!history?.length" class="muted">暂无绑定记录。</p></Modal

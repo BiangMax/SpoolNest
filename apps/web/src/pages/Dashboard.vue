@@ -18,7 +18,7 @@ import {
 import { useWorkspace } from '../lib/store';
 import { printerModelImage } from '../lib/printer-images';
 import { weight, grams, date, dayKey } from '../lib/format';
-import { printLabels } from '../../../../packages/shared/src';
+import { isPendingReview, printLabels } from '../../../../packages/shared/src';
 import JobName from '../components/JobName.vue';
 import PageHeading from '../components/PageHeading.vue';
 import ModelThumbnail from '../components/ModelThumbnail.vue';
@@ -29,9 +29,7 @@ const store = useWorkspace(),
   router = useRouter();
 const active = computed(() => store.spools.filter((s) => s.status !== 'archived')),
   remaining = computed(() => active.value.reduce((s, x) => s + x.remainingMg, 0)),
-  pending = computed(() =>
-    store.jobs.filter((j) => ['pending', 'awaiting_data', 'error'].includes(j.reviewStatus)),
-  );
+  pending = computed(() => store.jobs.filter((j) => isPendingReview(j.reviewStatus)));
 const month = computed(() => {
   const month = dayKey(new Date().toISOString(), store.data?.settings.timezone).slice(0, 7);
   return -store.transactions
@@ -298,7 +296,11 @@ const greeting = computed(() =>
           class="device-pill-photo"
           :src="printerModelImage(p.model) || undefined"
           alt="" /><span v-else class="status-dot gray" /><strong>{{ p.name }}</strong
-        ><span>{{ p.lastSyncAt ? '最近同步 ' + date(p.lastSyncAt) : '状态未验证' }}</span
+        ><span>{{
+          p.lastSyncAt
+            ? '最近同步 ' + date(p.lastSyncAt, store.data?.settings.timezone)
+            : '状态未验证'
+        }}</span
         ><ChevronRight :size="14" /></RouterLink></template
     ><RouterLink v-else to="/printers" class="text-link"
       >添加 A1 mini、X2D 或其他设备<ArrowRight :size="15"

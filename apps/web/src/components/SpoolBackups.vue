@@ -187,8 +187,8 @@ async function removeBackup() {
             }}</span>
           </div>
           <small
-            >{{ date(b.createdAt) }} · {{ b.spoolCount }} 卷（在库 {{ b.activeCount }}）· 总余量
-            {{ grams(b.totalRemainingMg) }} g</small
+            >{{ date(b.createdAt, store.data?.settings.timezone) }} · {{ b.spoolCount }} 卷（在库
+            {{ b.activeCount }}）· 总余量 {{ grams(b.totalRemainingMg) }} g</small
           >
           <small v-if="b.note">{{ b.note }}</small>
         </div>
@@ -270,7 +270,8 @@ async function removeBackup() {
           >
         </div>
         <p class="muted backup-preview-meta">
-          备份时间 {{ date(preview.createdAt) }} · 共 {{ preview.backupSpoolCount }} 卷
+          备份时间 {{ date(preview.createdAt, store.data?.settings.timezone) }} · 共
+          {{ preview.backupSpoolCount }} 卷
           <template v-if="changedAfterBackupCount">
             · 其中 {{ changedAfterBackupCount }} 卷在备份后发生过修改，将被恢复为备份中的值
           </template>

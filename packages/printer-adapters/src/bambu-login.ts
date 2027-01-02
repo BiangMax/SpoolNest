@@ -36,19 +36,9 @@ export class BambuLoginError extends Error {
   }
 }
 
-// China-region accounts use a mainland mobile number as the account identifier.
-export function normalizeChinaPhone(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  let value = raw.replace(/[\s-]/g, '');
-  if (value.startsWith('+86')) value = value.slice(3);
-  else if (/^86\d{11}$/.test(value)) value = value.slice(2);
-  return /^1[3-9]\d{9}$/.test(value) ? value : null;
-}
-
-export function maskChinaPhone(phone: string): string {
-  const value = normalizeChinaPhone(phone) || phone;
-  return value.length >= 7 ? `${value.slice(0, 3)}****${value.slice(-4)}` : value;
-}
+// 手机号归一化与掩码由共享包统一维护，浏览器端与服务端使用同一套规则。
+import { maskChinaPhone, normalizeChinaPhone } from '../../shared/src';
+export { maskChinaPhone, normalizeChinaPhone };
 
 async function postLogin(path: string, payload: Record<string, string>) {
   try {

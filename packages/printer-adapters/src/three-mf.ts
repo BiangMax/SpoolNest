@@ -1,15 +1,10 @@
 import { createHash } from 'node:crypto';
 import yauzl from 'yauzl';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { jobSchema, mg } from '../../shared/src';
+import { jobSchema, mgFromGrams } from '../../shared/src';
 import type { ImportedJob } from './index';
 const arr = (value: any): any[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
-function grams(value: unknown) {
-  if (value === undefined || value === null || value === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 && n <= 100000 ? mg(n) : null;
-}
 async function readSliceInfo(buffer: Buffer): Promise<string> {
   if (buffer.length > 32 * 1024 * 1024) throw new Error('文件超过 32 MB 限制');
   return new Promise((resolve, reject) => {
@@ -88,12 +83,12 @@ export async function parse3mf(buffer: Buffer, filename: string): Promise<Import
       material: typeof f.type === 'string' ? f.type : null,
       colorHex: /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : null,
       colorName: null,
-      suggestedMg: grams(f.used_g),
+      suggestedMg: mgFromGrams(f.used_g),
       source: 'slicer_estimate' as const,
       sourceSlot: f.id ? `切片材料 ${f.id}（非物理槽位）` : null,
       sourceNozzle: null,
     }));
-    const totalMg = grams(meta.weight);
+    const totalMg = mgFromGrams(meta.weight);
     const objects = arr(plate.object)
       .map((o) => o.name)
       .filter(Boolean)

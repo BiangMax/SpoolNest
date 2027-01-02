@@ -12,6 +12,7 @@ import {
 import Modal from './Modal.vue';
 import { api, json } from '../lib/api';
 import { useWorkspace } from '../lib/store';
+import { normalizeChinaPhone } from '../../../../packages/shared/src';
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
@@ -44,17 +45,10 @@ function startCooldown(seconds = 60) {
   }, 1000);
 }
 function normalizedPhone() {
-  let value = phone.value.replace(/[\s-]/g, '');
-  if (value.startsWith('+86')) value = value.slice(3);
-  else if (/^86\d{11}$/.test(value)) value = value.slice(2);
-  return value;
+  return normalizeChinaPhone(phone.value) || '';
 }
-const phoneValid = computed(() => /^1[3-9]\d{9}$/.test(normalizedPhone()));
+const phoneValid = computed(() => normalizedPhone() !== '');
 const codeValid = computed(() => /^\d{6}$/.test(code.value.trim()));
-const maskedPhone = computed(() => {
-  const value = normalizedPhone();
-  return value.length >= 7 ? `${value.slice(0, 3)}****${value.slice(-4)}` : value;
-});
 const sendLabel = computed(() => {
   if (sending.value) return '发送中…';
   if (cooldown.value > 0) return `重新获取 (${cooldown.value}s)`;

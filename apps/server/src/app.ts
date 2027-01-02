@@ -154,7 +154,29 @@ export function createStorageApp<T extends WorkspaceStorage>(
   const initialCloud = readCloudConfig(db);
   let ownerPhone = initialCloud.ownerPhone;
   let loginSession = initialCloud.login;
-  if (loginFresh(loginSession)) adapter.setToken(loginSession!.token);
+  let authSource: 'account' | 'environment' | 'none' = options.bambuToken ? 'environment' : 'none';
+  if (loginFresh(loginSession)) {
+    adapter.setToken(loginSession!.token);
+    authSource = 'account';
+  }
+  // 账号登录过期后不再沿用旧令牌冒充环境令牌：有环境令牌则回退，否则清空适配器凭据。
+  function ensureAdapterAuth() {
+    if (loginFresh(loginSession)) {
+      if (authSource !== 'account') {
+        adapter.setToken(loginSession!.token);
+        authSource = 'account';
+      }
+      return;
+    }
+    if (authSource !== 'account') return;
+    if (options.bambuToken) {
+      adapter.setToken(options.bambuToken);
+      authSource = 'environment';
+    } else {
+      adapter.disconnect();
+      authSource = 'none';
+    }
+  }
   const thumbnails = createThumbnailLookup(adapter);
   const readings = new Map<
     string,
@@ -219,6 +241,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
     // Archive backfill must not prevent the workspace from starting.
   }
   const syncState = () => {
+    ensureAdapterAuth();
     const fresh = loginFresh(loginSession);
     const account = fresh
       ? {
@@ -239,7 +262,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
       account,
       authSource: fresh
         ? ('account' as const)
-        : adapter.configured
+        : authSource === 'environment'
           ? ('environment' as const)
           : ('none' as const),
     };
@@ -286,15 +309,18 @@ export function createStorageApp<T extends WorkspaceStorage>(
     if (origin && !allowedOrigins.has(origin))
       return reply.code(403).send({ message: '拒绝跨源请求' });
     const apiPath = req.url.split('?')[0];
+    let adminAuthorized = false;
     if (apiPath.startsWith('/api/') && apiPath !== '/api/health' && options.adminToken) {
       const actual = Buffer.from(req.headers.authorization?.replace(/^Bearer /, '') || '');
       const expected = Buffer.from(options.adminToken);
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
         return reply.code(401).send({ code: 'admin_required', message: '请输入管理员访问令牌' });
+      adminAuthorized = true;
     }
     const publicApi = apiPath === '/api/health' || apiPath.startsWith('/api/integration/login/');
     if (
       options.requireAccountSession &&
+      !adminAuthorized &&
       apiPath.startsWith('/api/') &&
       !publicApi &&
       !hasSessionCookie(req.headers.cookie, loginSession)
@@ -572,6 +598,10 @@ export function createStorageApp<T extends WorkspaceStorage>(
       );
     db.run("UPDATE integration_config SET enabled=1 WHERE id='bambu_cloud'");
     db.run("UPDATE sync_state SET status='ready',error=NULL WHERE id='bambu_cloud'");
+    if (authSource === 'none') {
+      adapter.setToken(options.bambuToken);
+      authSource = 'environment';
+    }
     return syncState();
   });
   app.post('/api/integration/login/sms', async (req) => {
@@ -648,6 +678,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
     ownerPhone = nextOwner;
     loginSession = session;
     adapter.setToken(session.token);
+    authSource = 'account';
     thumbnails.clear();
     readings.clear();
     try {
@@ -665,6 +696,7 @@ export function createStorageApp<T extends WorkspaceStorage>(
   app.post('/api/integration/disconnect', async (req, reply) => {
     if (syncing) throw new DomainError('同步进行中，请结束后断开', 409);
     adapter.disconnect();
+    authSource = 'none';
     thumbnails.clear();
     readings.clear();
     loginSession = null;

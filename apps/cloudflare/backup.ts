@@ -33,6 +33,18 @@ export const seededTables = new Set<string>([
 ]);
 export const identifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 export const backupLimit = 16 * 1024 * 1024;
+// 旧版本备份缺少后加的表/列：按迁移版本声明，避免解析器与迁移演进脱节。
+const tableIntroducedAt: Record<string, number> = {
+  restock_rule: 6,
+  print_archive: 9,
+  spool_change_log: 10,
+  spool_backup: 10,
+  spool_restore_log: 10,
+};
+const columnIntroducedAt: Record<string, Record<string, number>> = {
+  printer: { account_phone: 7 },
+  print_job: { external_device_model: 8 },
+};
 
 export function readBackup(
   source: string,
@@ -61,15 +73,12 @@ export function readBackup(
   const token =
     /(?:NULL|CAST\(X'([a-fA-F0-9]*)' AS TEXT\)|X'([a-fA-F0-9]*)'|'((?:[^']|'')*)'|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?))/iy;
   for (const table of backupTables) {
-    if (table === 'restock_rule' && version < 6) continue;
-    if (table === 'print_archive' && version < 9) continue;
-    if (['spool_change_log', 'spool_backup', 'spool_restore_log'].includes(table) && version < 10)
-      continue;
+    const introduced = tableIntroducedAt[table];
+    if (introduced !== undefined && version < introduced) continue;
     const name = identifier(table);
     if (seededTables.has(table)) take('DELETE FROM ' + name + ';\n');
-    let cols = columns(table);
-    if (table === 'print_job' && version < 8)
-      cols = cols.filter((column) => column !== 'external_device_model');
+    const addedColumns = columnIntroducedAt[table] ?? {};
+    const cols = columns(table).filter((column) => version >= (addedColumns[column] ?? 0));
     const prefix = 'INSERT INTO ' + name + ' (' + cols.map(identifier).join(',') + ') VALUES (';
     while (source.startsWith(prefix, cursor)) {
       take(prefix);

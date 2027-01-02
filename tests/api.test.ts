@@ -91,6 +91,19 @@ describe('API 集成与安全', () => {
       ).statusCode,
     ).toBe(400);
   });
+  it('自托管管理员令牌通过时不再被拓竹账号会话门禁拦截', async () => {
+    const token = 'x'.repeat(32);
+    const { app } = setup({ adminToken: token, requireAccountSession: true });
+    const denied = await app.inject({ url: '/api/overview' });
+    expect(denied.statusCode).toBe(401);
+    expect(denied.json().code).toBe('admin_required');
+    const ok = await app.inject({
+      url: '/api/overview',
+      headers: { authorization: 'Bearer ' + token },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ spools: [], jobs: [], printers: [], transactions: [] });
+  });
   it('禁止默认云端启用；所有设置和 overview 都不返回 Token', async () => {
     const { app } = setup({ bambuToken: 'secret-test-token' });
     expect(

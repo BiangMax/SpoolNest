@@ -115,25 +115,42 @@ type SpoolBackupItem = {
 type SpoolBackupPayload = { schemaVersion: 1; capturedAt: string; spools: SpoolBackupItem[] };
 export class Store {
   constructor(readonly db: WorkspaceStorage) {}
+  private spoolFromParts(row: any, product: any, installed: string[]): Spool {
+    return { ...camel(row), product: camel(product), installed } as Spool;
+  }
   spools(): Spool[] {
-    return this.db.all<any>('SELECT * FROM spool ORDER BY created_at DESC,id').map((row) => ({
-      ...camel(row),
-      product: camel(
-        required(this.db.one('SELECT * FROM filament_product WHERE id=?', row.product_id)),
-      ),
-      installed: this.db
-        .all<any>(
-          'SELECT p.name AS printer, s.name FROM slot_assignment a JOIN printer_slot s ON s.id=a.slot_id JOIN printer p ON p.id=s.printer_id WHERE a.spool_id=? AND a.unassigned_at IS NULL',
-          row.id,
-        )
-        .map((x) => `${x.printer} · ${x.name}`),
-    }));
+    const rows = this.db.all<any>('SELECT * FROM spool ORDER BY created_at DESC,id');
+    if (!rows.length) return [];
+    const products = new Map(
+      this.db
+        .all<any>('SELECT * FROM filament_product')
+        .map((product) => [product.id as string, product]),
+    );
+    const installed = new Map<string, string[]>();
+    for (const item of this.db.all<any>(
+      'SELECT a.spool_id,p.name AS printer,s.name FROM slot_assignment a JOIN printer_slot s ON s.id=a.slot_id JOIN printer p ON p.id=s.printer_id WHERE a.unassigned_at IS NULL ORDER BY a.rowid',
+    )) {
+      const list = installed.get(item.spool_id) ?? [];
+      list.push(`${item.printer} · ${item.name}`);
+      installed.set(item.spool_id, list);
+    }
+    return rows.map((row) =>
+      this.spoolFromParts(row, required(products.get(row.product_id)), installed.get(row.id) ?? []),
+    );
   }
   spool(id: string) {
-    return required(
-      this.spools().find((s) => s.id === id),
-      '料卷不存在',
+    const row = this.db.one<any>('SELECT * FROM spool WHERE id=?', id);
+    if (!row) throw new DomainError('料卷不存在', 404);
+    const product = required(
+      this.db.one<any>('SELECT * FROM filament_product WHERE id=?', row.product_id),
     );
+    const installed = this.db
+      .all<any>(
+        'SELECT p.name AS printer,s.name FROM slot_assignment a JOIN printer_slot s ON s.id=a.slot_id JOIN printer p ON p.id=s.printer_id WHERE a.spool_id=? AND a.unassigned_at IS NULL ORDER BY a.rowid',
+        id,
+      )
+      .map((x) => `${x.printer} · ${x.name}`);
+    return this.spoolFromParts(row, product, installed);
   }
   private product(input: z.infer<typeof spoolSchema>['product']) {
     const signature = hash(input);
@@ -272,6 +289,8 @@ export class Store {
       location: row.location,
       notes: row.notes,
       status: row.status,
+      cloudSpoolId: row.cloud_spool_id ?? null,
+      cloudKeepLocal: !!row.cloud_keep_local,
     } as Record<string, unknown>;
   }
   private diffStates(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
@@ -457,20 +476,24 @@ export class Store {
         const productId = this.findProduct(productInput);
         const candidates = productId
           ? this.db.all<any>(
-              "SELECT id,remaining_mg FROM spool WHERE product_id=? AND cloud_spool_id IS NULL AND status<>'archived' ORDER BY created_at",
+              "SELECT id,remaining_mg FROM spool WHERE product_id=? AND cloud_spool_id IS NULL AND status<>'archived' ORDER BY created_at,rowid",
               productId,
             )
           : [];
         let chosen: string | null = null;
         if (candidates.length === 1) chosen = candidates[0].id as string;
         else if (candidates.length > 1) {
-          // 同规格多卷：优先按剩余克重（±1g）唯一命中回链；完全等价的多卷（如同克重
-          // 未拆封官方卷）物理上无法区分，按本地添加顺序确定性对应——它们库存语义等价，
-          // 且同步永不覆盖本地数值，误配仅影响差异报告指向的卷名。
-          const byWeight = candidates.filter(
-            (c) => Math.abs((c.remaining_mg as number) - remainMg) <= 1000,
-          );
-          if (byWeight.length >= 1) chosen = byWeight[0].id as string;
+          // 同规格多卷：在 ±1g 误差内优先回链剩余克重最接近云端报告值的一卷；
+          // 差值完全并列（如同克重未拆封卷）时按本地添加顺序确定性对应——它们库存语义
+          // 等价，且同步永不覆盖本地数值，并列误配仅影响差异报告指向的卷名。
+          let bestDiff = Infinity;
+          for (const candidate of candidates) {
+            const diff = Math.abs((candidate.remaining_mg as number) - remainMg);
+            if (diff <= 1000 && diff < bestDiff) {
+              chosen = candidate.id as string;
+              bestDiff = diff;
+            }
+          }
         }
         if (chosen) {
           this.db.run(
@@ -641,7 +664,9 @@ export class Store {
         source: 'cloud_sync',
         before: beforeState,
         after: afterState,
-        changedFields: changedFields.length ? changedFields : ['status'],
+        changedFields: changedFields.length
+          ? changedFields
+          : [input.decision === 'archive' ? 'status' : 'cloudKeepLocal'],
         notes: input.decision === 'archive' ? '归档未对应的库存料卷' : '保留本地库存料卷',
       });
       if (report && entry) {
@@ -776,7 +801,7 @@ export class Store {
       return this.spool(id);
     });
   }
-  jobs(): Job[] {
+  private jobMatchContext() {
     const printers = this.db.all<{ id: string; model: string; serial: string | null }>(
       'SELECT id,model,serial FROM printer',
     );
@@ -789,65 +814,124 @@ export class Store {
       const serial = (printer.serial || '').trim();
       if (serial) serialCounts.set(serial, (serialCounts.get(serial) || 0) + 1);
     }
-    const matchStatus = (row: any): PrinterMatchStatus => {
-      if (row.printer_id && printerIds.has(row.printer_id)) return 'matched';
-      if (row.source !== 'bambu_cloud') return 'unbound';
-      const serial = String(row.external_device_id || '').trim();
-      const modelKey = canonicalModel(row.external_device_model);
-      if (!serial && !modelKey) return 'missing_info';
-      if (serial) {
-        const count = serialCounts.get(serial) || 0;
-        if (count === 1) return 'unbound';
-        if (count > 1) return 'ambiguous';
-      }
-      if (modelKey) {
-        const count = modelCounts.get(modelKey) || 0;
-        if (count === 1) return 'unbound';
-        if (count > 1) return 'ambiguous';
-      }
-      return 'unmatched';
+    return { printerIds, modelCounts, serialCounts };
+  }
+  private jobMatchStatus(
+    row: any,
+    context: ReturnType<Store['jobMatchContext']>,
+  ): PrinterMatchStatus {
+    if (row.printer_id && context.printerIds.has(row.printer_id)) return 'matched';
+    if (row.source !== 'bambu_cloud') return 'unbound';
+    const serial = String(row.external_device_id || '').trim();
+    const modelKey = canonicalModel(row.external_device_model);
+    if (!serial && !modelKey) return 'missing_info';
+    if (serial) {
+      const count = context.serialCounts.get(serial) || 0;
+      if (count === 1) return 'unbound';
+      if (count > 1) return 'ambiguous';
+    }
+    if (modelKey) {
+      const count = context.modelCounts.get(modelKey) || 0;
+      if (count === 1) return 'unbound';
+      if (count > 1) return 'ambiguous';
+    }
+    return 'unmatched';
+  }
+  private jobRowQuery(where: string) {
+    // 展示用的项目名称来自归档原始数据；external_id 与设备共同定位，避免跨设备串用。
+    return (
+      "SELECT j.*,p.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id AND a.external_device_id=j.external_device_id LIMIT 1) AS archive_raw_json FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id " +
+      where
+    );
+  }
+  private shapeJob(
+    row: any,
+    materials: any[],
+    reviews: any[],
+    allocations: Map<string, any[]>,
+    context: ReturnType<Store['jobMatchContext']>,
+  ): Job {
+    const { archive_raw_json: archiveRawJson, ...jobRow } = row;
+    return {
+      ...camel(jobRow),
+      // 项目名称只用于展示（模型名称 [项目名称]），原始任务名保持不变。
+      projectTitle: projectTitleFromRaw(safeJsonParse(archiveRawJson ?? '', null)),
+      externalDeviceModel: row.external_device_model ?? null,
+      printerMatchStatus: this.jobMatchStatus(row, context),
+      incomplete: !!row.incomplete,
+      slotSnapshot: JSON.parse(row.slot_snapshot),
+      materials: materials.map(camel),
+      reviews: reviews.map((r) => ({
+        id: r.id,
+        jobId: r.job_id,
+        kind: r.kind,
+        createdAt: r.created_at,
+        notes: r.notes,
+        allocations: (allocations.get(r.id) ?? []).map((a) => ({
+          materialId: a.material_id,
+          spoolId: a.spool_id,
+          amountMg: a.amount_mg,
+          source: a.source,
+        })),
+      })),
     };
-    return this.db
-      .all<any>(
-        // 展示用的项目名称来自归档原始数据；external_id 上有索引，代价是一次索引查找。
-        "SELECT j.*,p.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id LIMIT 1) AS archive_raw_json FROM print_job j LEFT JOIN printer p ON p.id=j.printer_id ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC",
-      )
-      .map((row: any) => {
-        const { archive_raw_json: archiveRawJson, ...jobRow } = row;
-        return {
-          ...camel(jobRow),
-          // 项目名称只用于展示（模型名称 [项目名称]），原始任务名保持不变。
-          projectTitle: projectTitleFromRaw(safeJsonParse(archiveRawJson ?? '', null)),
-          externalDeviceModel: row.external_device_model ?? null,
-          printerMatchStatus: matchStatus(row),
-          incomplete: !!row.incomplete,
-          slotSnapshot: JSON.parse(row.slot_snapshot),
-          materials: this.db
-            .all<any>('SELECT * FROM print_job_material WHERE job_id=? ORDER BY rowid', row.id)
-            .map(camel),
-          reviews: this.db
-            .all<any>('SELECT * FROM job_review WHERE job_id=? ORDER BY rowid', row.id)
-            .map((r) => ({
-              id: r.id,
-              jobId: r.job_id,
-              kind: r.kind,
-              createdAt: r.created_at,
-              notes: r.notes,
-              allocations: this.db
-                .all<any>(
-                  'SELECT material_id,spool_id,amount_mg,source FROM review_allocation WHERE review_id=? ORDER BY rowid',
-                  r.id,
-                )
-                .map(camel),
-            })),
-        };
-      });
+  }
+  jobs(): Job[] {
+    const context = this.jobMatchContext();
+    const rows = this.db.all<any>(
+      this.jobRowQuery(
+        'ORDER BY (j.started_at IS NULL),julianday(j.started_at) DESC,julianday(j.created_at) DESC,j.id DESC',
+      ),
+    );
+    if (!rows.length) return [];
+    const materials = new Map<string, any[]>();
+    for (const material of this.db.all<any>('SELECT * FROM print_job_material ORDER BY rowid')) {
+      const list = materials.get(material.job_id) ?? [];
+      list.push(material);
+      materials.set(material.job_id, list);
+    }
+    const reviews = new Map<string, any[]>();
+    for (const review of this.db.all<any>('SELECT * FROM job_review ORDER BY rowid')) {
+      const list = reviews.get(review.job_id) ?? [];
+      list.push(review);
+      reviews.set(review.job_id, list);
+    }
+    const allocations = new Map<string, any[]>();
+    for (const allocation of this.db.all<any>(
+      'SELECT review_id,material_id,spool_id,amount_mg,source FROM review_allocation ORDER BY rowid',
+    )) {
+      const list = allocations.get(allocation.review_id) ?? [];
+      list.push(allocation);
+      allocations.set(allocation.review_id, list);
+    }
+    return rows.map((row) =>
+      this.shapeJob(
+        row,
+        materials.get(row.id) ?? [],
+        reviews.get(row.id) ?? [],
+        allocations,
+        context,
+      ),
+    );
   }
   job(id: string) {
-    return required(
-      this.jobs().find((j) => j.id === id),
-      '打印任务不存在',
+    const row = this.db.one<any>(this.jobRowQuery('WHERE j.id=?'), id);
+    if (!row) throw new DomainError('打印任务不存在', 404);
+    const materials = this.db.all<any>(
+      'SELECT * FROM print_job_material WHERE job_id=? ORDER BY rowid',
+      id,
     );
+    const reviews = this.db.all<any>('SELECT * FROM job_review WHERE job_id=? ORDER BY rowid', id);
+    const allocations = new Map<string, any[]>();
+    for (const allocation of this.db.all<any>(
+      'SELECT ra.review_id,ra.material_id,ra.spool_id,ra.amount_mg,ra.source FROM review_allocation ra JOIN job_review r ON r.id=ra.review_id WHERE r.job_id=? ORDER BY ra.rowid',
+      id,
+    )) {
+      const list = allocations.get(allocation.review_id) ?? [];
+      list.push(allocation);
+      allocations.set(allocation.review_id, list);
+    }
+    return this.shapeJob(row, materials, reviews, allocations, this.jobMatchContext());
   }
   snapshot(printerId: string | null, startedAt: string | null): SlotBinding[] {
     if (!printerId || !startedAt) return [];
@@ -860,36 +944,36 @@ export class Store {
       )
       .map(camel);
   }
+  private cloudPrinterMatch(
+    externalDeviceId: string | null | undefined,
+    reportedModel?: string | null,
+  ): { status: 'matched'; id: string } | { status: 'ambiguous' } | { status: 'none' } {
+    const serial = (externalDeviceId || '').trim();
+    if (serial) {
+      const exact = this.db.all<{ id: string }>('SELECT id FROM printer WHERE serial=?', serial);
+      if (exact.length === 1) return { status: 'matched', id: exact[0].id };
+      if (exact.length > 1) return { status: 'ambiguous' };
+    }
+    const key = canonicalModel(reportedModel);
+    if (!key) return { status: 'none' };
+    const matches = this.db
+      .all<{ id: string; model: string }>('SELECT id,model FROM printer')
+      .filter((printer) => canonicalModel(printer.model) === key);
+    return matches.length === 1
+      ? { status: 'matched', id: matches[0].id }
+      : matches.length > 1
+        ? { status: 'ambiguous' }
+        : { status: 'none' };
+  }
   resolveCloudJobPrinter(
     externalDeviceId: string | null | undefined,
     reportedModel?: string | null,
   ): { id: string } | null {
-    const serial = (externalDeviceId || '').trim();
-    if (serial) {
-      const exact = this.db.all<{ id: string }>('SELECT id FROM printer WHERE serial=?', serial);
-      if (exact.length === 1) return exact[0];
-      if (exact.length > 1) return null;
-    }
-    const key = canonicalModel(reportedModel);
-    if (!key) return null;
-    const matches = this.db
-      .all<{ id: string; model: string }>('SELECT id,model FROM printer')
-      .filter((printer) => canonicalModel(printer.model) === key);
-    return matches.length === 1 ? { id: matches[0].id } : null;
+    const match = this.cloudPrinterMatch(externalDeviceId, reportedModel);
+    return match.status === 'matched' ? { id: match.id } : null;
   }
   private cloudLinkAmbiguous(externalDeviceId: string, reportedModel?: string | null) {
-    const serial = (externalDeviceId || '').trim();
-    if (serial) {
-      const exact = this.db.all<{ id: string }>('SELECT id FROM printer WHERE serial=?', serial);
-      if (exact.length > 1) return true;
-      if (exact.length === 1) return false;
-    }
-    const key = canonicalModel(reportedModel);
-    if (!key) return false;
-    const count = this.db
-      .all<{ id: string; model: string }>('SELECT id,model FROM printer')
-      .filter((printer) => canonicalModel(printer.model) === key).length;
-    return count > 1;
+    return this.cloudPrinterMatch(externalDeviceId, reportedModel).status === 'ambiguous';
   }
   linkUnassignedCloudJobs() {
     let changed = 0;
@@ -1155,6 +1239,52 @@ export class Store {
   ) {
     const input = jobSchema.parse(raw);
     const deviceModel = externalDeviceModel?.trim() || null;
+    const materialSource =
+      source === 'bambu_cloud'
+        ? 'cloud_report'
+        : source === 'three_mf'
+          ? 'slicer_estimate'
+          : 'manual';
+    const materials: z.infer<typeof jobSchema>['materials'] = input.materials.length
+      ? input.materials
+      : [
+          {
+            material: null,
+            colorHex: null,
+            colorName: null,
+            suggestedMg: null,
+            source: materialSource,
+            sourceSlot: null,
+            sourceNozzle: null,
+          },
+        ];
+    const incomplete =
+      input.incomplete ||
+      !input.materials.length ||
+      input.materials.some((m) => m.suggestedMg === null);
+    const reviewStatus = input.materials.length ? 'pending' : 'awaiting_data';
+    const materialShape = (
+      list: Array<{
+        material: string | null;
+        colorHex: string | null;
+        colorName: string | null;
+        suggestedMg: number | null;
+        source: string;
+        sourceSlot: string | null;
+        sourceNozzle: string | null;
+      }>,
+    ) =>
+      JSON.stringify(
+        list.map((m) => ({
+          material: m.material ?? null,
+          colorHex: m.colorHex ?? null,
+          colorName: m.colorName ?? null,
+          suggestedMg: m.suggestedMg ?? null,
+          source: m.source,
+          sourceSlot: m.sourceSlot ?? null,
+          sourceNozzle: m.sourceNozzle ?? null,
+        })),
+      );
     return this.db.transaction(() => {
       if (input.printerId)
         required(this.db.one('SELECT id FROM printer WHERE id=?', input.printerId), '打印机不存在');
@@ -1176,62 +1306,48 @@ export class Store {
               old.id,
             );
           if (old.reviews.length === 0 && old.reviewStatus !== 'ignored') {
-            const differs =
+            const nextPrinterId = input.printerId ?? old.printerId ?? null;
+            const nextSnapshot = JSON.stringify(this.snapshot(nextPrinterId, input.startedAt));
+            const materialsChanged = materialShape(old.materials) !== materialShape(materials);
+            const changed =
+              old.name !== input.name ||
+              old.printerId !== nextPrinterId ||
+              old.startedAt !== input.startedAt ||
+              old.finishedAt !== input.finishedAt ||
+              old.durationSeconds !== input.durationSeconds ||
               old.printStatus !== input.printStatus ||
               old.totalMg !== input.totalMg ||
-              JSON.stringify(old.materials.map(({ id, jobId, ...rest }) => rest)) !==
-                JSON.stringify(input.materials);
-            if (!old.printerId && input.printerId) {
-              // 序列号或型号后补：设备关联属于来源快照的一部分，未核对任务允许回填
+              old.incomplete !== incomplete ||
+              old.notes !== input.notes ||
+              old.reviewStatus !== reviewStatus ||
+              JSON.stringify(old.slotSnapshot) !== nextSnapshot ||
+              materialsChanged;
+            if (changed) {
               this.db.run(
-                'UPDATE print_job SET printer_id=?,slot_snapshot=?,version=version+1 WHERE id=?',
-                input.printerId,
-                JSON.stringify(this.snapshot(input.printerId, input.startedAt)),
-                old.id,
-              );
-            }
-            if (differs) {
-              this.db.run(
-                'UPDATE print_job SET print_status=?,total_mg=?,finished_at=?,duration_seconds=?,incomplete=?,review_status=?,version=version+1 WHERE id=?',
-                input.printStatus,
-                input.totalMg,
+                'UPDATE print_job SET name=?,printer_id=?,slot_snapshot=?,started_at=?,finished_at=?,duration_seconds=?,print_status=?,total_mg=?,incomplete=?,review_status=?,notes=?,version=version+1 WHERE id=?',
+                input.name,
+                nextPrinterId,
+                nextSnapshot,
+                input.startedAt,
                 input.finishedAt,
                 input.durationSeconds,
-                input.incomplete ||
-                  !input.materials.length ||
-                  input.materials.some((m) => m.suggestedMg === null)
-                  ? 1
-                  : 0,
-                input.materials.length ? 'pending' : 'awaiting_data',
+                input.printStatus,
+                input.totalMg,
+                incomplete ? 1 : 0,
+                reviewStatus,
+                input.notes,
                 old.id,
               );
-              this.db.run('DELETE FROM print_job_material WHERE job_id=?', old.id);
-              this.insertMaterials(
-                old.id,
-                input.materials.length
-                  ? input.materials
-                  : [
-                      {
-                        material: null,
-                        colorHex: null,
-                        colorName: null,
-                        suggestedMg: null,
-                        source: source === 'bambu_cloud' ? 'cloud_report' : 'manual',
-                        sourceSlot: null,
-                        sourceNozzle: null,
-                      },
-                    ],
-              );
+              if (materialsChanged) {
+                this.db.run('DELETE FROM print_job_material WHERE job_id=?', old.id);
+                this.insertMaterials(old.id, materials);
+              }
             }
           }
           return { job: this.job(old.id), created: false };
         }
       }
       const id = randomUUID();
-      const incomplete =
-        input.incomplete ||
-        !input.materials.length ||
-        input.materials.some((m) => m.suggestedMg === null);
       this.db.run(
         'INSERT INTO print_job(id,name,printer_id,source,external_id,external_device_id,external_device_model,started_at,finished_at,duration_seconds,print_status,review_status,total_mg,incomplete,notes,slot_snapshot,thumbnail,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
@@ -1245,7 +1361,7 @@ export class Store {
         input.finishedAt,
         input.durationSeconds,
         input.printStatus,
-        input.materials.length ? 'pending' : 'awaiting_data',
+        reviewStatus,
         input.totalMg,
         incomplete ? 1 : 0,
         input.notes,
@@ -1253,27 +1369,7 @@ export class Store {
         thumbnail,
         now(),
       );
-      this.insertMaterials(
-        id,
-        input.materials.length
-          ? input.materials
-          : [
-              {
-                material: null,
-                colorHex: null,
-                colorName: null,
-                suggestedMg: null,
-                source:
-                  source === 'bambu_cloud'
-                    ? 'cloud_report'
-                    : source === 'three_mf'
-                      ? 'slicer_estimate'
-                      : 'manual',
-                sourceSlot: null,
-                sourceNozzle: null,
-              },
-            ],
-      );
+      this.insertMaterials(id, materials);
       return { job: this.job(id), created: true };
     });
   }
@@ -2082,7 +2178,7 @@ export class Store {
     return this.db
       .all<any>(
         // jobProjectTitle 仅用于展示（模型名称 [项目名称]），jobName 保持原始任务名。
-        "SELECT t.*,p.name AS product_name,p.brand,p.material,p.color_hex,j.name AS job_name,pr.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id LIMIT 1) AS archive_raw_json FROM inventory_transaction t JOIN spool s ON s.id=t.spool_id JOIN filament_product p ON p.id=t.product_id LEFT JOIN print_job j ON j.id=t.job_id LEFT JOIN printer pr ON pr.id=j.printer_id ORDER BY t.rowid DESC",
+        "SELECT t.*,p.name AS product_name,p.brand,p.material,p.color_hex,j.name AS job_name,pr.name AS printer_name,(SELECT a.raw_json FROM print_archive a WHERE a.source='bambu_cloud' AND a.external_id=j.external_id AND a.external_device_id=j.external_device_id LIMIT 1) AS archive_raw_json FROM inventory_transaction t JOIN spool s ON s.id=t.spool_id JOIN filament_product p ON p.id=t.product_id LEFT JOIN print_job j ON j.id=t.job_id LEFT JOIN printer pr ON pr.id=j.printer_id ORDER BY t.rowid DESC",
       )
       .map((row: any) => {
         const { archive_raw_json: archiveRawJson, ...transactionRow } = row;

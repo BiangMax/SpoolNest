@@ -224,7 +224,7 @@ async function submit() {
           </h2>
           <div class="inline-meta">
             <span>{{ job.printerName || '未关联打印机' }}</span><span>{{
-              date(job.startedAt)
+              date(job.startedAt, store.data?.settings.timezone)
             }}</span
             ><span class="badge" :class="job.printStatus === 'completed' ? 'success' : 'warning'">{{
               printLabels[job.printStatus]

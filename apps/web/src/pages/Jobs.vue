@@ -28,6 +28,7 @@ import {
   reviewLabels,
   sourceLabels,
   formatJobDisplayName,
+  isPendingReview,
   type Job,
 } from '../../../../packages/shared/src';
 import JobForm from '../components/JobForm.vue';
@@ -99,7 +100,7 @@ const filtered = computed(() =>
     (j) =>
       (review.value === 'all' ||
         j.reviewStatus === review.value ||
-        (review.value === 'pending' && j.reviewStatus === 'awaiting_data')) &&
+        (review.value === 'pending' && isPendingReview(j.reviewStatus))) &&
       (!printer.value || j.printerId === printer.value) &&
       (!status.value || j.printStatus === status.value) &&
       (!source.value || j.source === source.value) &&
@@ -113,9 +114,7 @@ const filtered = computed(() =>
         .includes(search.value.toLowerCase()),
   ),
 );
-const pending = computed(
-  () => store.jobs.filter((j) => ['pending', 'awaiting_data'].includes(j.reviewStatus)).length,
-);
+const pending = computed(() => store.jobs.filter((j) => isPendingReview(j.reviewStatus)).length);
 async function import3mf() {
   if (!importFile.value) return;
   importing.value = true;
@@ -541,7 +540,10 @@ function detail(j: Job) {
       <div v-for="r in details.reviews" :key="r.id" class="review-history">
         <strong>{{
           r.kind === 'undo' ? '撤销核对' : r.kind === 'correct' ? '更正核对' : '确认扣减'
-        }}</strong><small>{{ date(r.createdAt) }} · {{ r.notes || '手动操作' }}</small>
+        }}</strong><small
+          >{{ date(r.createdAt, store.data?.settings.timezone) }} ·
+          {{ r.notes || '手动操作' }}</small
+        >
         <div v-for="(a, i) in r.allocations" :key="i">
           #{{ shortId(a.spoolId) }} · {{ grams(a.amountMg) }}g
         </div>

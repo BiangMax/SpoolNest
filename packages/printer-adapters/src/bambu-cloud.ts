@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { readTelemetry } from './telemetry';
-import { jobSchema, mg } from '../../shared/src';
+import { jobSchema, mgFromGrams } from '../../shared/src';
 import type { CloudArchiveRecord, ImportedJob, PrinterAdapter } from './index';
 const scalar = z.union([z.string().min(1), z.number().int().safe()]);
 const detail = z
@@ -38,11 +38,6 @@ const task = z
     cover: z.string().nullable().optional(),
   })
   .passthrough();
-function amount(value: unknown) {
-  if (value === undefined || value === null || value === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 && n <= 100000 ? mg(n) : null;
-}
 function date(value: unknown) {
   if (typeof value !== 'string' || !value.trim()) return null;
   const normalized =
@@ -136,8 +131,8 @@ export function parseCloudFilament(raw: unknown): CloudFilament | null {
     name: h.filamentName?.trim() || null,
     material: h.filamentType?.trim() || null,
     color: hex(h.color),
-    remainingMg: amount(h.netWeight),
-    totalNetWeightMg: amount(h.totalNetWeight),
+    remainingMg: mgFromGrams(h.netWeight),
+    totalNetWeightMg: mgFromGrams(h.totalNetWeight),
     note: h.note?.trim() || null,
     inPrinter: !!h.inPrinter,
     depleted: !!h.depleted,
@@ -163,20 +158,14 @@ export function parseCloudTask(raw: unknown): ImportedJob {
       material: d.filamentType || d.targetFilamentType || null,
       colorHex: hex(d.sourceColor || d.targetColor),
       colorName: null,
-      suggestedMg: amount(d.weight),
+      suggestedMg: mgFromGrams(d.weight),
       source: 'cloud_report' as const,
       sourceSlot,
       sourceNozzle: null,
     };
   });
-  const totalMg = amount(t.weight);
-  const durationSeconds =
-    typeof t.costTime === 'number' &&
-    Number.isInteger(t.costTime) &&
-    t.costTime >= 0 &&
-    t.costTime <= 60 * 60 * 24 * 7
-      ? t.costTime
-      : null;
+  const totalMg = mgFromGrams(t.weight);
+  const durationSeconds = taskDurationSeconds(t.costTime);
   const incomplete =
     !materials.length ||
     materials.some((m) => m.suggestedMg === null) ||
@@ -188,17 +177,7 @@ export function parseCloudTask(raw: unknown): ImportedJob {
       startedAt: date(t.startTime),
       finishedAt: date(t.endTime),
       durationSeconds,
-      // 实机对照（cn 区 2026-11-18，账号实测 8 条，与 Bambu Studio 打印历史逐条核对）：
-      // status 2=成功、3=已取消。5=失败来自社区源码注释，本账号数据未出现，保留候选；
-      // 旧社区注释的 4=完成与本账号实测矛盾，一律归入 unknown，不猜。
-      printStatus:
-        t.status === 2
-          ? 'completed'
-          : t.status === 3
-            ? 'cancelled'
-            : t.status === 5
-              ? 'failed'
-              : 'unknown',
+      printStatus: taskPrintStatus(t.status),
       totalMg,
       materials,
       incomplete,
@@ -223,11 +202,22 @@ function scalarText(value: unknown) {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
   return null;
 }
-function archiveStatus(value: unknown) {
+// 实机对照（cn 区 2026-11-18，账号实测 8 条，与 Bambu Studio 打印历史逐条核对）：
+// status 2=成功、3=已取消。5=失败来自社区源码注释，本账号数据未出现，保留候选；
+// 旧社区注释的 4=完成与本账号实测矛盾，一律归入 unknown，不猜。
+function taskPrintStatus(value: unknown) {
   if (value === 2) return 'completed';
   if (value === 3) return 'cancelled';
   if (value === 5) return 'failed';
   return 'unknown';
+}
+function taskDurationSeconds(value: unknown) {
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 60 * 60 * 24 * 7
+    ? value
+    : null;
 }
 export function buildCloudArchiveRecord(
   raw: unknown,
@@ -276,7 +266,7 @@ export function buildCloudArchiveRecord(
               ? item.targetColor
               : undefined,
         ),
-        suggestedMg: amount(item.weight),
+        suggestedMg: mgFromGrams(item.weight),
         sourceSlot: null,
       };
     });
@@ -286,13 +276,7 @@ export function buildCloudArchiveRecord(
       : typeof probe.designTitle === 'string' && probe.designTitle.trim()
         ? probe.designTitle.trim()
         : null;
-  const costTime =
-    typeof probe.costTime === 'number' &&
-    Number.isInteger(probe.costTime) &&
-    probe.costTime >= 0 &&
-    probe.costTime <= 60 * 60 * 24 * 7
-      ? probe.costTime
-      : null;
+  const costTime = taskDurationSeconds(probe.costTime);
   return {
     recordKey,
     externalId,
@@ -301,11 +285,11 @@ export function buildCloudArchiveRecord(
     deviceName,
     taskName:
       job?.name ?? (title?.slice(0, 300) || `拓竹任务 ${externalId ?? recordKey.slice(0, 12)}`),
-    printStatus: job?.printStatus ?? archiveStatus(probe.status),
+    printStatus: job?.printStatus ?? taskPrintStatus(probe.status),
     startedAt: job?.startedAt ?? date(probe.startTime),
     finishedAt: job?.finishedAt ?? date(probe.endTime),
     durationSeconds: job?.durationSeconds ?? costTime,
-    totalMg: job?.totalMg ?? amount(probe.weight),
+    totalMg: job?.totalMg ?? mgFromGrams(probe.weight),
     materials,
     thumbnail:
       job?.thumbnail ??

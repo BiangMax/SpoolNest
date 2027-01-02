@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DurableDatabase } from '../apps/cloudflare/storage';
+import { readBackup } from '../apps/cloudflare/backup';
+import { migrations } from '../apps/server/src/storage';
 import { Store } from '../apps/server/src/service';
 import type { SqlValue } from '../apps/server/src/storage';
 
@@ -97,5 +99,62 @@ it('exports a portable SQLite backup from the Durable Object storage adapter', (
     }
   } finally {
     source.close();
+  }
+});
+
+it('v5/v6 备份缺少 printer.account_phone 列时仍可解析', () => {
+  for (const version of [5, 6]) {
+    const schemas = migrations
+      .slice(0, version)
+      .map((file) =>
+        readFileSync(new URL(`../apps/server/migrations/${file}`, import.meta.url), 'utf8'),
+      );
+    const source = [
+      '-- SpoolNest backup 2026-12-20T00:00:00.000Z',
+      'PRAGMA foreign_keys=ON;',
+      'BEGIN IMMEDIATE;',
+      ...schemas,
+      'DELETE FROM "schema_migration";',
+      'INSERT INTO "printer" ("id","name","model","serial","connection","last_sync_at","status") VALUES (\'p1\',\'P\',\'A1 mini\',\'S1\',\'manual\',NULL,\'unknown\');',
+      'DELETE FROM "sync_state";',
+      'DELETE FROM "integration_config";',
+      'DELETE FROM "settings";',
+      'COMMIT;',
+      '',
+    ].join('\n');
+    const inserted: { table: string; cols: string[]; values: unknown[] }[] = [];
+    const result = readBackup(
+      source,
+      schemas,
+      (table) =>
+        table === 'printer'
+          ? [
+              'id',
+              'name',
+              'model',
+              'serial',
+              'connection',
+              'last_sync_at',
+              'status',
+              'account_phone',
+            ]
+          : [],
+      (table, cols, values) => inserted.push({ table, cols, values }),
+    );
+    expect(result.version).toBe(version);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].table).toBe('printer');
+    expect(inserted[0].cols).not.toContain('account_phone');
+    expect(inserted[0].values).toEqual(['p1', 'P', 'A1 mini', 'S1', 'manual', null, 'unknown']);
+  }
+});
+
+it('Cloudflare 内置迁移清单覆盖服务器全部迁移', () => {
+  const schemaSource = readFileSync(
+    new URL('../apps/cloudflare/schema.ts', import.meta.url),
+    'utf8',
+  );
+  for (const file of migrations) {
+    expect(schemaSource).toContain(`'../server/migrations/${file}'`);
   }
 });

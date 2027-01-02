@@ -15,11 +15,12 @@ import {
   ShieldCheck,
 } from 'lucide-vue-next';
 import { useWorkspace } from '../lib/store';
+import { isPendingReview } from '../../../../packages/shared/src';
 const route = useRoute(),
   store = useWorkspace();
 const emit = defineEmits<{ navigate: [] }>();
 const pendingCount = computed(
-  () => store.jobs.filter((j) => ['pending', 'awaiting_data'].includes(j.reviewStatus)).length,
+  () => store.jobs.filter((j) => isPendingReview(j.reviewStatus)).length,
 );
 const nav = [
   { path: '/', label: '仪表盘', icon: LayoutDashboard },

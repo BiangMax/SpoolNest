@@ -334,6 +334,27 @@ export type Overview = {
 export const mg = (grams: number) => Math.round(grams * 1000);
 export const grams = (value: number) =>
   new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 }).format((value || 0) / 1000);
+// 把外部来源上报的克数（数字或数字字符串）保守换算为整数毫克；缺失或非法一律返回 null。
+export function mgFromGrams(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 && n <= 100000 ? mg(n) : null;
+}
+export function normalizeChinaPhone(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let value = raw.replace(/[\s-]/g, '');
+  if (value.startsWith('+86')) value = value.slice(3);
+  else if (/^86\d{11}$/.test(value)) value = value.slice(2);
+  return /^1[3-9]\d{9}$/.test(value) ? value : null;
+}
+export function maskChinaPhone(phone: string): string {
+  const value = normalizeChinaPhone(phone) || phone;
+  return value.length >= 7 ? `${value.slice(0, 3)}****${value.slice(-4)}` : value;
+}
+// 待人工核对的任务状态（含旧数据中可能出现的 error）；前端计数、筛选与徽标共用。
+export function isPendingReview(status: string) {
+  return status === 'pending' || status === 'awaiting_data' || status === 'error';
+}
 
 export type PrinterTemperature = {
   name: string;
@@ -407,6 +428,7 @@ export const spoolFieldLabels: Record<string, string> = {
   notes: '备注',
   status: '状态',
   cloudSpoolId: '云端关联',
+  cloudKeepLocal: '保留在库',
 };
 export const spoolStatusLabels: Record<string, string> = {
   sealed: '未开封',

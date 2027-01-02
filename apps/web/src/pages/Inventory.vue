@@ -566,7 +566,7 @@ async function exportCsv() {
           <div>
             <strong>{{ transactionLabels[t.kind] }}</strong><small
               :title="t.jobName ? formatJobDisplayName(t.jobName, t.jobProjectTitle) : t.notes"
-              >{{ date(t.createdAt) }} ·
+              >{{ date(t.createdAt, store.data?.settings.timezone) }} ·
               {{ t.jobName ? formatJobDisplayName(t.jobName, t.jobProjectTitle) : t.notes }}</small
             >
           </div>

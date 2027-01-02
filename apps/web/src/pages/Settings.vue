@@ -166,7 +166,7 @@ async function preferences() {
             <div class="detail-meta">
               <span
                 >最近成功同步<strong>{{
-                  date(store.data?.sync.lastSuccessAt || null)
+                  date(store.data?.sync.lastSuccessAt || null, store.data?.settings.timezone)
                 }}</strong></span
               ><span
                 >授权配置<strong>{{
